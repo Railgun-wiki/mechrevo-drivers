@@ -19,13 +19,13 @@ Standalone Mechrevo / Uniwill Linux kernel driver repository based on upstream [
 3. **CPU Power & Thermal Limits (`tdp_spl`, `tdp_sppt`, `tdp_fppt`, `tcc_offset`)**
    - Exposes custom SPL/sPPT/fPPT (`0x0783`–`0x0785`, with `0x0727 bit 7` PL4×2 scaling) and TCC (`0x0786`) with model bounds and post-write readback verification.
 4. **Read-Only EC Factory Defaults & Adapter Diagnostics (`ec_defaults/*`)**
-   - Exposes per-mode EC factory defaults (`0x0730`–`0x0737` Gaming/Office, `0x07A7`–`0x07AA` Turbo, `0x07D8`–`0x07DA` TCC, `0x0727 bit 7` `pl4_double_flag`, and `0x049F bits[6:3]` `adapter_type`) so preset limits can be inspected without touching custom mode.
-5. **Fan Controls & Read-Only `hwmon` Telemetry (`fan_boost`, `over_boost`, `fan_quiet`, `fan_curve1..3`, `mechrevo_ec`)**
-   - Exposes `fan_quiet` (`0x07A5 bit 2`) with locked atomic RMW and readback verification.
+   - Uses model-scoped register fields in `struct uniwill_ec_regmap` (gated on `has_ec_defaults`) to expose per-mode EC factory defaults (`0x0730`–`0x0737` Gaming/Office, `0x07A7`–`0x07AA` Turbo, `0x07D8`–`0x07DA` TCC, `tcc_mode` indicating `absolute_c` vs `offset_below_tjmax`, `0x0727 bit 7` `pl4_double_flag`, and `0x049F bits[6:3]` `adapter_type`).
+5. **Fan Controls & Read-Only `hwmon` Telemetry (`fan_boost`, `over_boost`, `fan_quiet`, `fan_curve1..3`, `uniwill_ec`)**
+   - Gates `fan_boost` (using `regmap->fan_boost_bit`), `over_boost`, and `fan_quiet` (`0x07A5 bit 2`) per-model via `has_fan_boost` / `has_over_boost` / `has_fan_quiet` so generic/unmatched Uniwill systems never receive unverified writable nodes.
    - Validates 16-point / 48-byte hardware fan curves (`FanTable1p5` and 3-fan `FanTable2p0`) with table disable/readback/rollback protection.
-   - Registers a read-only Linux `hwmon` device (`mechrevo_ec`) exposing CPU/GPU fan RPM (`0x0464:0x0465`, `0x046C:0x046B`), PWM duty (`0x1804`, `0x1809`), and EC temperatures (`0x043E`, `0x044F`).
+   - Registers a read-only Linux `hwmon` device (`uniwill_ec`) backed by model-scoped regmap addresses for CPU/GPU/Mid fan RPM, PWM duty, and EC temperatures (3rd-fan channels automatically appear once populated in a model's regmap).
 6. **NVIDIA cTGP & Dynamic Boost Controls (`tuxedo_nvidia_power_ctrl`)**
-   - Unconditionally exposes `ctgp_offset` (`0x0744`), `db_offset` (`0x0746`), `ctgp_enable` (`0x0743 bit 2`), `db_enable` (`0x0743 bit 1`), and `tpp_offset` (`0x0745`) under `/sys/devices/platform/tuxedo_nvidia_power_ctrl/` with mutex locking, `0..25 W` bounds (`-ERANGE`), and readback/rollback protection.
+   - Exposes `ctgp_offset` (`0x0744`), `ctgp_offset_max`, `db_offset` (`0x0746`), `db_offset_max`, `ctgp_enable` (`0x0743 bit 2`), `db_enable` (`0x0743 bit 1`), and `tpp_offset` (`0x0745`) via a clean `attribute_group` (with IBP blacklist visibility and exit cleanup), mutex locking, `0..25 W` default bounds (configurable up to `50 W` via module parameters `ctgp_offset_max` / `db_offset_max`), and readback/rollback protection.
 7. **Driver Cleanups & Module Dependency Fix**
    - Routes ACPI `AMW0.OEMG` through the registered WMI interface (breaking the `tuxedo_keyboard` ↔ `uniwill_wmi` module cycle).
    - Cleans up `ac_auto_boot`, `usb_powershare`, and `mini_led_local_dimming` sysfs groups on module removal and skips the `LOCAL_DIMMING_OFF` WMI call on non-Mini-LED machines.
@@ -42,15 +42,15 @@ Full kernel ABI specification: [Documentation/ABI/testing/sysfs-platform-mechrev
 | `/sys/devices/platform/tuxedo_keyboard/power_led_mode` | `rw` | `0x07A5 bits[1:0]` | Power button LED index (`0..3`) |
 | `/sys/devices/platform/tuxedo_keyboard/tdp_{spl,sppt,fppt}` | `rw` | `0x0783`–`0x0785` | Custom CPU SPL/sPPT/fPPT in Watts (+ `*_min`/`*_max`) |
 | `/sys/devices/platform/tuxedo_keyboard/tcc_offset` | `rw` | `0x0786` | AMD target °C / Intel TjMax offset (+ `*_min`/`*_max`) |
-| `/sys/devices/platform/tuxedo_keyboard/ec_defaults/*` | `ro` | `0x0730`–`0x0737`, `0x07A7`–`0x07AA`, `0x07D8`–`0x07DA`, `0x0727`, `0x049F` | Factory Gaming/Office/Turbo TDP, D-State, TCC, `pl4_double_flag`, `adapter_type` |
-| `/sys/devices/platform/tuxedo_keyboard/fan_boost` | `rw` | `0x0751 bit 6` | Full-speed fan override (`0`/`1`) |
-| `/sys/devices/platform/tuxedo_keyboard/over_boost` | `rw` | `0x07A5 bit 4` | OverBoost status bit (`0`/`1`) |
-| `/sys/devices/platform/tuxedo_keyboard/fan_quiet` | `rw` | `0x07A5 bit 2` | Quiet fan mode bit (`0`/`1`) |
+| `/sys/devices/platform/tuxedo_keyboard/ec_defaults/*` | `ro` | Regmap (`0x0730`–`0x0737`, `0x07A7`–`0x07AA`, `0x07D8`–`0x07DA`, `0x0727`, `0x049F`) | Factory Gaming/Office/Turbo TDP, D-State, TCC, `tcc_mode`, `pl4_double_flag`, `adapter_type` (gated by `has_ec_defaults`) |
+| `/sys/devices/platform/tuxedo_keyboard/fan_boost` | `rw` | `reg_perf_mode` / `fan_boost_bit` | Full-speed fan override (`0`/`1`, gated by `has_fan_boost`) |
+| `/sys/devices/platform/tuxedo_keyboard/over_boost` | `rw` | `0x07A5 bit 4` | OverBoost status bit (`0`/`1`, gated by `has_over_boost`) |
+| `/sys/devices/platform/tuxedo_keyboard/fan_quiet` | `rw` | `0x07A5 bit 2` | Quiet fan mode bit (`0`/`1`, gated by `has_fan_quiet`) |
 | `/sys/devices/platform/tuxedo_keyboard/fan_curve{1,2,3}` | `rw` (bin) | `0x0F00`..`0x0FEF` | Validated 48-byte / 16-point hardware fan tables |
 | `/sys/devices/platform/tuxedo_keyboard/dgpu_power` | `rw` (restricted) | ACPI `AMW0.OEMG(0x0300)` | Status (`0`/`1`) & restore only; live power-off returns `-EOPNOTSUPP` |
 | `/sys/devices/platform/tuxedo_keyboard/mux_scheme` | `ro` | Quirk table | Reboot-time display MUX scheme (`amd`/`intel`/`none`) |
-| `/sys/class/hwmon/hwmon*/` (`name = mechrevo_ec`) | `ro` | `0x043E`, `0x044F`, `0x0464:0x0465`, `0x046C:0x046B`, `0x1804`, `0x1809` | `temp1/2_input`, `fan1/2_input`, `pwm1/2` |
-| `/sys/devices/platform/tuxedo_nvidia_power_ctrl/{ctgp_offset,db_offset,ctgp_enable,db_enable,tpp_offset}` | `rw` | `0x0743`–`0x0746` | NVIDIA cTGP & Dynamic Boost controls (`0..25 W` bounded) |
+| `/sys/class/hwmon/hwmon*/` (`name = uniwill_ec`) | `ro` | Regmap (`0x043E`, `0x044F`, `0x0464:0x0465`, `0x046C:0x046B`, `0x1804`, `0x1809`) | `temp1/2_input`, `fan1/2/3_input`, `pwm1/2/3` (channel-gated) |
+| `/sys/devices/platform/tuxedo_nvidia_power_ctrl/{ctgp_offset,ctgp_offset_max,db_offset,db_offset_max,ctgp_enable,db_enable,tpp_offset}` | `rw` / `ro` | `0x0743`–`0x0746` | NVIDIA cTGP & Dynamic Boost controls (`0..25 W` default, up to `50 W` via module params) |
 
 ---
 

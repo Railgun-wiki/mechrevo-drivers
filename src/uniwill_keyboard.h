@@ -2987,8 +2987,20 @@ static struct attribute *uniwill_perf_attrs[] = {
 	NULL,
 };
 
+static umode_t uniwill_perf_attr_is_visible(struct kobject *kobj,
+					    struct attribute *attr,
+					    int n)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+
+	if (!regmap || !regmap->supported_modes_mask)
+		return 0;
+	return attr->mode;
+}
+
 static const struct attribute_group uniwill_perf_attr_group = {
 	.attrs = uniwill_perf_attrs,
+	.is_visible = uniwill_perf_attr_is_visible,
 };
 
 /* CPU power limits (SPL / sPPT / fPPT) and vendor-specific EC 0x0786.
@@ -3248,9 +3260,9 @@ static const struct attribute_group uniwill_tdp_attr_group = {
 
 /*
  * Read-only EC factory default power/thermal limits and adapter status.
- * Exposes per-mode EC defaults (0x0730-0x0737, 0x07A7-0x07AA, 0x07D8-0x07DA),
- * PL4 double flag (0x0727 bit 7), and adapter type (0x049F bits[6:3]).
- * Pure read-only diagnostics; hidden on models without TDP control.
+ * Uses model-scoped register addresses from struct uniwill_ec_regmap
+ * (e.g. 0x0730-0x0737, 0x07A7-0x07AA, 0x07D8-0x07DA, 0x049F) and PL4 double
+ * flag (0x0727 bit 7). Hidden on models without verified has_ec_defaults.
  */
 static bool uw_ec_defaults_loaded;
 
@@ -3260,6 +3272,9 @@ static int uniwill_ec_default_read_value(u16 addr, bool scale_pl4,
 	u8 val = 0;
 	bool double_pl4 = false;
 	int ret;
+
+	if (!addr)
+		return -EOPNOTSUPP;
 
 	ret = uniwill_read_ec_ram(addr, &val);
 	if (ret)
@@ -3291,29 +3306,60 @@ static ssize_t uniwill_ec_default_u8_show(u16 addr, bool scale_pl4,
 	return sysfs_emit(buf, "%u\n", val);
 }
 
-#define UNIWILL_EC_DEFAULT_RO_ATTR(_name, _addr, _scale_pl4, _mask_tcc) \
+#define UNIWILL_EC_DEFAULT_BASE_RO_ATTR(_name, _field, _offset, _scale_pl4) \
 static ssize_t _name##_show(struct device *dev, \
 			    struct device_attribute *attr, char *buf) \
 { \
-	return uniwill_ec_default_u8_show((_addr), (_scale_pl4), (_mask_tcc), buf); \
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap(); \
+	u16 base = (regmap && regmap->has_ec_defaults) ? regmap->_field : 0; \
+	return uniwill_ec_default_u8_show(base ? base + (_offset) : 0, \
+					  (_scale_pl4), false, buf); \
 } \
 static DEVICE_ATTR_RO(_name)
 
-UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_spl,  0x0730, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_sppt, 0x0731, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_fppt, 0x0732, true,  false);
-UNIWILL_EC_DEFAULT_RO_ATTR(gaming_dstate,   0x0733, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_spl,  0x0734, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_sppt, 0x0735, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_fppt, 0x0736, true,  false);
-UNIWILL_EC_DEFAULT_RO_ATTR(office_dstate,   0x0737, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_spl,   0x07A7, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_sppt,  0x07A8, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_fppt,  0x07A9, true,  false);
-UNIWILL_EC_DEFAULT_RO_ATTR(turbo_dstate,    0x07AA, false, false);
-UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tcc,      0x07D8, false, true);
-UNIWILL_EC_DEFAULT_RO_ATTR(office_tcc,      0x07D9, false, true);
-UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tcc,       0x07DA, false, true);
+#define UNIWILL_EC_DEFAULT_TCC_RO_ATTR(_name, _field) \
+static ssize_t _name##_show(struct device *dev, \
+			    struct device_attribute *attr, char *buf) \
+{ \
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap(); \
+	u16 addr = (regmap && regmap->has_ec_defaults) ? regmap->_field : 0; \
+	return uniwill_ec_default_u8_show(addr, false, true, buf); \
+} \
+static DEVICE_ATTR_RO(_name)
+
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(gaming_tdp_spl,  reg_default_gaming_base, 0, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(gaming_tdp_sppt, reg_default_gaming_base, 1, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(gaming_tdp_fppt, reg_default_gaming_base, 2, true);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(gaming_dstate,   reg_default_gaming_base, 3, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(office_tdp_spl,  reg_default_office_base, 0, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(office_tdp_sppt, reg_default_office_base, 1, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(office_tdp_fppt, reg_default_office_base, 2, true);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(office_dstate,   reg_default_office_base, 3, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(turbo_tdp_spl,   reg_default_turbo_base,  0, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(turbo_tdp_sppt,  reg_default_turbo_base,  1, false);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(turbo_tdp_fppt,  reg_default_turbo_base,  2, true);
+UNIWILL_EC_DEFAULT_BASE_RO_ATTR(turbo_dstate,    reg_default_turbo_base,  3, false);
+UNIWILL_EC_DEFAULT_TCC_RO_ATTR(gaming_tcc,       reg_default_gaming_tcc);
+UNIWILL_EC_DEFAULT_TCC_RO_ATTR(office_tcc,       reg_default_office_tcc);
+UNIWILL_EC_DEFAULT_TCC_RO_ATTR(turbo_tcc,        reg_default_turbo_tcc);
+
+static ssize_t tcc_mode_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+
+	if (!regmap)
+		return sysfs_emit(buf, "unknown\n");
+	switch (regmap->cpu_vendor) {
+	case UNIWILL_CPU_AMD:
+		return sysfs_emit(buf, "absolute_c\n");
+	case UNIWILL_CPU_INTEL:
+		return sysfs_emit(buf, "offset_below_tjmax\n");
+	default:
+		return sysfs_emit(buf, "unknown\n");
+	}
+}
+static DEVICE_ATTR_RO(tcc_mode);
 
 static ssize_t pl4_double_flag_show(struct device *dev,
 				    struct device_attribute *attr, char *buf)
@@ -3327,11 +3373,15 @@ static ssize_t pl4_double_flag_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(pl4_double_flag);
 
-static int uniwill_ec_read_adapter_type(unsigned int *out_type)
+static int uniwill_ec_read_adapter_type(const struct uniwill_ec_regmap *regmap,
+					unsigned int *out_type)
 {
 	u8 val = 0;
-	int ret = uniwill_read_ec_ram(0x049F, &val);
+	int ret;
 
+	if (!regmap || !regmap->has_ec_defaults || !regmap->reg_adapter_type)
+		return -EOPNOTSUPP;
+	ret = uniwill_read_ec_ram(regmap->reg_adapter_type, &val);
 	if (ret)
 		return ret;
 	*out_type = (val >> 3) & 0x0f;
@@ -3341,8 +3391,9 @@ static int uniwill_ec_read_adapter_type(unsigned int *out_type)
 static ssize_t adapter_type_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	unsigned int adpt = 0;
-	int ret = uniwill_ec_read_adapter_type(&adpt);
+	int ret = uniwill_ec_read_adapter_type(regmap, &adpt);
 
 	if (ret)
 		return ret;
@@ -3366,6 +3417,7 @@ static struct attribute *uniwill_ec_defaults_attrs[] = {
 	&dev_attr_gaming_tcc.attr,
 	&dev_attr_office_tcc.attr,
 	&dev_attr_turbo_tcc.attr,
+	&dev_attr_tcc_mode.attr,
 	&dev_attr_pl4_double_flag.attr,
 	&dev_attr_adapter_type.attr,
 	NULL,
@@ -3377,14 +3429,36 @@ static umode_t uniwill_ec_defaults_attr_is_visible(struct kobject *kobj,
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 
-	if (!regmap || !regmap->has_tdp_control)
+	if (!regmap || !regmap->has_ec_defaults)
 		return 0;
-	if (!(regmap->supported_modes_mask & UNIWILL_MODE_TURBO_BIT) &&
-	    (attr == &dev_attr_turbo_tdp_spl.attr ||
+	if ((attr == &dev_attr_gaming_tdp_spl.attr ||
+	     attr == &dev_attr_gaming_tdp_sppt.attr ||
+	     attr == &dev_attr_gaming_tdp_fppt.attr ||
+	     attr == &dev_attr_gaming_dstate.attr) &&
+	    !regmap->reg_default_gaming_base)
+		return 0;
+	if ((attr == &dev_attr_office_tdp_spl.attr ||
+	     attr == &dev_attr_office_tdp_sppt.attr ||
+	     attr == &dev_attr_office_tdp_fppt.attr ||
+	     attr == &dev_attr_office_dstate.attr) &&
+	    !regmap->reg_default_office_base)
+		return 0;
+	if ((attr == &dev_attr_turbo_tdp_spl.attr ||
 	     attr == &dev_attr_turbo_tdp_sppt.attr ||
 	     attr == &dev_attr_turbo_tdp_fppt.attr ||
-	     attr == &dev_attr_turbo_dstate.attr ||
-	     attr == &dev_attr_turbo_tcc.attr))
+	     attr == &dev_attr_turbo_dstate.attr) &&
+	    (!(regmap->supported_modes_mask & UNIWILL_MODE_TURBO_BIT) ||
+	     !regmap->reg_default_turbo_base))
+		return 0;
+	if (attr == &dev_attr_gaming_tcc.attr && !regmap->reg_default_gaming_tcc)
+		return 0;
+	if (attr == &dev_attr_office_tcc.attr && !regmap->reg_default_office_tcc)
+		return 0;
+	if (attr == &dev_attr_turbo_tcc.attr &&
+	    (!(regmap->supported_modes_mask & UNIWILL_MODE_TURBO_BIT) ||
+	     !regmap->reg_default_turbo_tcc))
+		return 0;
+	if (attr == &dev_attr_adapter_type.attr && !regmap->reg_adapter_type)
 		return 0;
 	return attr->mode;
 }
@@ -3670,11 +3744,14 @@ static ssize_t fan_boost_show(struct device *dev, struct device_attribute *attr,
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	u8 val = 0;
-	int ret = uniwill_read_ec_ram(regmap->reg_perf_mode, &val);
+	int ret;
 
+	if (!regmap || !regmap->has_fan_boost || regmap->fan_boost_bit >= 8)
+		return -EOPNOTSUPP;
+	ret = uniwill_read_ec_ram(regmap->reg_perf_mode, &val);
 	if (ret)
 		return ret;
-	return sysfs_emit(buf, "%u\n", !!(val & BIT(6)));
+	return sysfs_emit(buf, "%u\n", !!(val & BIT(regmap->fan_boost_bit)));
 }
 
 static ssize_t fan_boost_store(struct device *dev, struct device_attribute *attr,
@@ -3682,21 +3759,24 @@ static ssize_t fan_boost_store(struct device *dev, struct device_attribute *attr
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	bool enable;
-	u8 val = 0, readback = 0;
+	u8 bit, val = 0, readback = 0;
 	int ret;
 
+	if (!regmap || !regmap->has_fan_boost || regmap->fan_boost_bit >= 8)
+		return -EOPNOTSUPP;
 	if (kstrtobool(buf, &enable))
 		return -EINVAL;
 
+	bit = BIT(regmap->fan_boost_bit);
 	mutex_lock(&uniwill_mechrevo_ec_lock);
 	ret = uniwill_read_ec_ram(regmap->reg_perf_mode, &val);
 	if (ret)
 		goto out;
 
 	if (enable)
-		val |= BIT(6);
+		val |= bit;
 	else
-		val &= ~BIT(6);
+		val &= ~bit;
 
 	ret = uniwill_write_ec_ram(regmap->reg_perf_mode, val);
 	if (ret)
@@ -3705,7 +3785,7 @@ static ssize_t fan_boost_store(struct device *dev, struct device_attribute *attr
 	ret = uniwill_read_ec_ram(regmap->reg_perf_mode, &readback);
 	if (ret)
 		goto out;
-	if (!!(readback & BIT(6)) != enable)
+	if (!!(readback & bit) != enable)
 		ret = -EIO;
 
 	out:
@@ -3718,8 +3798,11 @@ static ssize_t over_boost_show(struct device *dev, struct device_attribute *attr
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	u8 val = 0;
-	int ret = uniwill_read_ec_ram(regmap->reg_power_led, &val);
+	int ret;
 
+	if (!regmap || !regmap->has_over_boost)
+		return -EOPNOTSUPP;
+	ret = uniwill_read_ec_ram(regmap->reg_power_led, &val);
 	if (ret)
 		return ret;
 	return sysfs_emit(buf, "%u\n", !!(val & BIT(4)));
@@ -3733,6 +3816,8 @@ static ssize_t over_boost_store(struct device *dev, struct device_attribute *att
 	u8 val = 0, readback = 0;
 	int ret;
 
+	if (!regmap || !regmap->has_over_boost)
+		return -EOPNOTSUPP;
 	if (kstrtobool(buf, &enable))
 		return -EINVAL;
 
@@ -3766,8 +3851,11 @@ static int uniwill_get_fan_quiet(bool *enabled)
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	u8 val = 0;
-	int ret = uniwill_read_ec_ram(regmap->reg_power_led, &val);
+	int ret;
 
+	if (!regmap || !regmap->has_fan_quiet)
+		return -EOPNOTSUPP;
+	ret = uniwill_read_ec_ram(regmap->reg_power_led, &val);
 	if (ret)
 		return ret;
 	*enabled = !!(val & BIT(2));
@@ -3779,6 +3867,9 @@ static int uniwill_set_fan_quiet(bool enable)
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	u8 previous = 0, next = 0;
 	int ret;
+
+	if (!regmap || !regmap->has_fan_quiet)
+		return -EOPNOTSUPP;
 
 	mutex_lock(&uniwill_mechrevo_ec_lock);
 	ret = uniwill_read_ec_ram(regmap->reg_power_led, &previous);
@@ -3844,6 +3935,24 @@ static struct attribute *uniwill_fan_attrs[] = {
 	NULL,
 };
 
+static umode_t uniwill_fan_attr_is_visible(struct kobject *kobj,
+					   struct attribute *attr,
+					   int n)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+
+	if (!regmap)
+		return 0;
+	if (attr == &dev_attr_fan_boost.attr &&
+	    (!regmap->has_fan_boost || regmap->fan_boost_bit >= 8))
+		return 0;
+	if (attr == &dev_attr_over_boost.attr && !regmap->has_over_boost)
+		return 0;
+	if (attr == &dev_attr_fan_quiet.attr && !regmap->has_fan_quiet)
+		return 0;
+	return attr->mode;
+}
+
 static umode_t uniwill_fan_bin_attr_is_visible(struct kobject *kobj,
 					       UW_BIN_ATTR_ARG attr,
 					       int n)
@@ -3859,6 +3968,7 @@ static umode_t uniwill_fan_bin_attr_is_visible(struct kobject *kobj,
 
 static const struct attribute_group uniwill_fan_attr_group = {
 	.attrs = uniwill_fan_attrs,
+	.is_visible = uniwill_fan_attr_is_visible,
 	.bin_attrs = uniwill_fan_bin_attrs,
 	.is_bin_visible = uniwill_fan_bin_attr_is_visible,
 };
@@ -3983,10 +4093,11 @@ static const struct attribute_group uniwill_dgpu_attr_group = {
 };
 
 /*
- * Read-only hwmon sensor interface for Mechrevo/Uniwill EC telemetry:
- * - temp1/temp2: EC CPU/GPU temperatures (0x043E / 0x044F, deg C -> mC)
- * - fan1/fan2:   CPU/GPU fan RPM (0x0464:0x0465, 0x046C:0x046B)
- * - pwm1/pwm2:   CPU/GPU fan duty (0x1804 / 0x1809, 0..200 -> 0..255)
+ * Read-only hwmon sensor interface ("uniwill_ec") for Uniwill/Mechrevo EC
+ * telemetry using model-scoped register addresses from struct uniwill_ec_regmap:
+ * - temp1/temp2:     EC CPU/GPU temperatures (deg C -> mC)
+ * - fan1/fan2/fan3:  CPU/GPU/Mid fan RPM (each gated on fan_channels & addr != 0)
+ * - pwm1/pwm2/pwm3:  CPU/GPU/Mid fan duty (0..200 -> 0..255, gated on addr != 0)
  */
 static unsigned int uniwill_ec_pwm_to_hwmon(u8 raw, bool universal_ec_fan)
 {
@@ -3997,22 +4108,58 @@ static unsigned int uniwill_ec_pwm_to_hwmon(u8 raw, bool universal_ec_fan)
 	return ((unsigned int)raw * 255U + (NB02_FAN_SPEED_MAX / 2)) / NB02_FAN_SPEED_MAX;
 }
 
-static int uniwill_ec_read_fan_rpm(int channel, unsigned int *out_rpm)
+static int uniwill_ec_read_fan_rpm(const struct uniwill_ec_regmap *regmap,
+				   int channel, unsigned int *out_rpm)
 {
-	u16 rpm = 0;
+	u16 hi_addr = 0, lo_addr = 0, rpm = 0;
 	int ret;
 
-	if (channel == 0)
-		ret = uniwill_read_ec_ram_u16(0x0464, 0x0465, &rpm);
-	else if (channel == 1)
-		ret = uniwill_read_ec_ram_u16(0x046C, 0x046B, &rpm);
-	else
+	if (!regmap)
 		return -EOPNOTSUPP;
 
+	switch (channel) {
+	case 0:
+		hi_addr = regmap->reg_fan1_rpm_hi;
+		lo_addr = regmap->reg_fan1_rpm_lo;
+		break;
+	case 1:
+		hi_addr = regmap->reg_fan2_rpm_hi;
+		lo_addr = regmap->reg_fan2_rpm_lo;
+		break;
+	case 2:
+		hi_addr = regmap->reg_fan3_rpm_hi;
+		lo_addr = regmap->reg_fan3_rpm_lo;
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	if (!hi_addr || !lo_addr || channel >= regmap->fan_channels)
+		return -EOPNOTSUPP;
+
+	ret = uniwill_read_ec_ram_u16(hi_addr, lo_addr, &rpm);
 	if (ret)
 		return ret;
 	*out_rpm = rpm;
 	return 0;
+}
+
+static u16 uniwill_ec_fan_pwm_reg(const struct uniwill_ec_regmap *regmap,
+				  int channel)
+{
+	if (!regmap || channel < 0 || channel >= regmap->fan_channels)
+		return 0;
+
+	switch (channel) {
+	case 0:
+		return regmap->reg_fan1_pwm;
+	case 1:
+		return regmap->reg_fan2_pwm;
+	case 2:
+		return regmap->reg_fan3_pwm;
+	default:
+		return 0;
+	}
 }
 
 #if IS_REACHABLE(CONFIG_HWMON)
@@ -4026,6 +4173,7 @@ static const char *const uniwill_hwmon_temp_labels[] = {
 static const char *const uniwill_hwmon_fan_labels[] = {
 	"CPU Fan",
 	"GPU Fan",
+	"Mid Fan",
 };
 
 static umode_t uniwill_hwmon_is_visible(const void *drvdata,
@@ -4041,27 +4189,28 @@ static umode_t uniwill_hwmon_is_visible(const void *drvdata,
 	case hwmon_temp:
 		if (attr != hwmon_temp_input && attr != hwmon_temp_label)
 			return 0;
-		if (channel == 0)
+		if (channel == 0 && regmap->reg_temp_cpu)
 			return 0444;
-		if (channel == 1 && regmap->has_dgpu)
+		if (channel == 1 && regmap->has_dgpu && regmap->reg_temp_gpu)
 			return 0444;
 		return 0;
 	case hwmon_fan:
 		if (attr != hwmon_fan_input && attr != hwmon_fan_label)
 			return 0;
-		if (channel == 0 && regmap->fan_channels >= 1)
+		if (channel == 0 && regmap->fan_channels >= 1 &&
+		    regmap->reg_fan1_rpm_hi && regmap->reg_fan1_rpm_lo)
 			return 0444;
-		if (channel == 1 && regmap->fan_channels >= 2)
+		if (channel == 1 && regmap->fan_channels >= 2 &&
+		    regmap->reg_fan2_rpm_hi && regmap->reg_fan2_rpm_lo)
+			return 0444;
+		if (channel == 2 && regmap->fan_channels >= 3 &&
+		    regmap->reg_fan3_rpm_hi && regmap->reg_fan3_rpm_lo)
 			return 0444;
 		return 0;
 	case hwmon_pwm:
 		if (attr != hwmon_pwm_input)
 			return 0;
-		if (channel == 0 && regmap->fan_channels >= 1)
-			return 0444;
-		if (channel == 1 && regmap->fan_channels >= 2)
-			return 0444;
-		return 0;
+		return uniwill_ec_fan_pwm_reg(regmap, channel) ? 0444 : 0;
 	default:
 		return 0;
 	}
@@ -4070,21 +4219,27 @@ static umode_t uniwill_hwmon_is_visible(const void *drvdata,
 static int uniwill_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 			      u32 attr, int channel, long *val)
 {
+	const struct uniwill_ec_regmap *regmap = dev_get_drvdata(dev);
 	struct uniwill_device_features_t *uw_feats = &uniwill_device_features;
 	unsigned int rpm = 0;
+	u16 reg = 0;
 	u8 raw = 0;
 	int ret;
+
+	if (!regmap)
+		return -ENODEV;
 
 	switch (type) {
 	case hwmon_temp:
 		if (attr != hwmon_temp_input)
 			return -EOPNOTSUPP;
 		if (channel == 0)
-			ret = uniwill_read_ec_ram(0x043E, &raw);
-		else if (channel == 1)
-			ret = uniwill_read_ec_ram(0x044F, &raw);
-		else
+			reg = regmap->reg_temp_cpu;
+		else if (channel == 1 && regmap->has_dgpu)
+			reg = regmap->reg_temp_gpu;
+		if (!reg)
 			return -EOPNOTSUPP;
+		ret = uniwill_read_ec_ram(reg, &raw);
 		if (ret)
 			return ret;
 		*val = (long)raw * 1000L;
@@ -4092,7 +4247,7 @@ static int uniwill_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 	case hwmon_fan:
 		if (attr != hwmon_fan_input)
 			return -EOPNOTSUPP;
-		ret = uniwill_ec_read_fan_rpm(channel, &rpm);
+		ret = uniwill_ec_read_fan_rpm(regmap, channel, &rpm);
 		if (ret)
 			return ret;
 		*val = rpm;
@@ -4100,12 +4255,10 @@ static int uniwill_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 	case hwmon_pwm:
 		if (attr != hwmon_pwm_input)
 			return -EOPNOTSUPP;
-		if (channel == 0)
-			ret = uniwill_read_ec_ram(0x1804, &raw);
-		else if (channel == 1)
-			ret = uniwill_read_ec_ram(0x1809, &raw);
-		else
+		reg = uniwill_ec_fan_pwm_reg(regmap, channel);
+		if (!reg)
 			return -EOPNOTSUPP;
+		ret = uniwill_read_ec_ram(reg, &raw);
 		if (ret)
 			return ret;
 		*val = uniwill_ec_pwm_to_hwmon(raw, uw_feats->uniwill_has_universal_ec_fan_control);
@@ -4151,8 +4304,10 @@ static const struct hwmon_channel_info *const uniwill_hwmon_info[] = {
 			   HWMON_T_INPUT | HWMON_T_LABEL),
 	HWMON_CHANNEL_INFO(fan,
 			   HWMON_F_INPUT | HWMON_F_LABEL,
+			   HWMON_F_INPUT | HWMON_F_LABEL,
 			   HWMON_F_INPUT | HWMON_F_LABEL),
 	HWMON_CHANNEL_INFO(pwm,
+			   HWMON_PWM_INPUT,
 			   HWMON_PWM_INPUT,
 			   HWMON_PWM_INPUT),
 	NULL
@@ -4168,12 +4323,12 @@ static void uniwill_init_hwmon(struct device *dev,
 {
 	if (!regmap || !regmap->has_fan_table)
 		return;
-	uniwill_hwmon_dev = hwmon_device_register_with_info(dev, "mechrevo_ec",
+	uniwill_hwmon_dev = hwmon_device_register_with_info(dev, "uniwill_ec",
 							    (void *)regmap,
 							    &uniwill_hwmon_chip_info,
 							    NULL);
 	if (IS_ERR(uniwill_hwmon_dev)) {
-		pr_warn("Failed to register mechrevo_ec hwmon device: %ld\n",
+		pr_warn("Failed to register uniwill_ec hwmon device: %ld\n",
 			PTR_ERR(uniwill_hwmon_dev));
 		uniwill_hwmon_dev = NULL;
 	}
@@ -4262,7 +4417,7 @@ static int uniwill_keyboard_probe(struct platform_device *dev)
 	status = sysfs_create_group(&dev->dev.kobj, &uniwill_tdp_attr_group);
 	if (status)
 		pr_warn("Failed to create uniwill tdp sysfs group: %d\n", status);
-	if (regmap && regmap->has_tdp_control) {
+	if (regmap && regmap->has_ec_defaults) {
 		status = sysfs_create_group(&dev->dev.kobj, &uniwill_ec_defaults_attr_group);
 		if (status)
 			pr_warn("Failed to create uniwill ec_defaults sysfs group: %d\n", status);

@@ -90,6 +90,7 @@ What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_dstate
 What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_tcc
 What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_tcc
 What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_tcc
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/tcc_mode
 What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/pl4_double_flag
 What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/adapter_type
 Date:		December 2026
@@ -97,9 +98,12 @@ KernelVersion:	6.1
 Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Read-only EC factory per-mode default power/thermal limits and
-		power diagnostics. Created only on models with TDP control;
-		turbo_* attributes are hidden on models without turbo support.
-		Register mapping (following Uniwill ECSpec):
+		power diagnostics. Created only on models with verified
+		has_ec_defaults in struct uniwill_ec_regmap; each attribute is
+		further gated on its model-scoped register address being
+		non-zero, and turbo_* attributes are hidden on models without
+		turbo support.
+		Register mapping on RamFan1p5/2p0 models (following Uniwill ECSpec):
 		- Gaming defaults: 0x0730 (SPL), 0x0731 (sPPT), 0x0732 (fPPT),
 		  0x0733 (D-State raw byte)
 		- Office defaults: 0x0734 (SPL), 0x0735 (sPPT), 0x0736 (fPPT),
@@ -107,7 +111,9 @@ Description:
 		- Turbo defaults:  0x07A7 (SPL), 0x07A8 (sPPT), 0x07A9 (fPPT),
 		  0x07AA (D-State raw byte)
 		- Factory TCC:     0x07D8 (gaming), 0x07D9 (office), 0x07DA (turbo),
-		  masked with 0x7f (degrees C or offset depending on CPU vendor)
+		  masked with 0x7f
+		- tcc_mode:        "absolute_c" (AMD) or "offset_below_tjmax"
+		  (Intel) indicating how *_tcc and tcc_offset values are interpreted
 		- pl4_double_flag: EC 0x0727 bit 7 (0 or 1); when 1, *_tdp_fppt
 		  values are multiplied by 2 to report Watts
 		- adapter_type:    EC 0x049F bits[6:3] (ACPI DSDT ADPT code;
@@ -137,9 +143,11 @@ Date:		December 2026
 KernelVersion:	6.1
 Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		Fan boost (full fan 100% speed) control via EC 0x0751 bit 6 (0x40).
+		Fan boost (full fan 100% speed) control via the model's
+		reg_perf_mode / fan_boost_bit (EC 0x0751 bit 6 on supported models).
+		Hidden on generic/unmatched platforms where has_fan_boost is 0.
 		Reading returns 1 if boost is active, 0 otherwise.
-		Writing 1 or 0 toggles bit 6 of EC performance register 0x0751.
+		Writing 1 or 0 toggles the configured fan_boost_bit.
 
 What:		/sys/devices/platform/tuxedo_keyboard/over_boost
 Date:		December 2026
@@ -147,6 +155,7 @@ KernelVersion:	6.1
 Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		OverBoost indicator control via EC 0x07A5 bit 4 (0x10).
+		Hidden on models where has_over_boost is 0.
 		Reading returns 1 if overboost is active, 0 otherwise.
 		Writing 1 or 0 applies an atomic read-modify-write on bit 4.
 
@@ -156,6 +165,7 @@ KernelVersion:	6.1
 Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Quiet fan mode bit control via EC 0x07A5 bit 2 (0x04).
+		Hidden on models where has_fan_quiet is 0.
 		Reading returns 1 if quiet fan mode is enabled, 0 otherwise.
 		Writing 1 or 0 performs a locked atomic read-modify-write on bit 2
 		with readback verification and rollback on failure, preserving
@@ -183,24 +193,31 @@ Description:
 		without physical display MUX switching hardware. Automatically hidden
 		on motherboards without discrete graphics.
 
-What:		/sys/class/hwmon/hwmonX/ (name = mechrevo_ec)
+What:		/sys/class/hwmon/hwmonX/ (name = uniwill_ec)
 Date:		December 2026
 KernelVersion:	6.1
 Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Read-only hwmon telemetry device registered on matched models with
-		hardware fan tables:
-		- temp1_input / temp1_label ("EC CPU"): EC 0x043E in millidegrees C
-		- temp2_input / temp2_label ("EC GPU"): EC 0x044F in millidegrees C
-		  (visible when has_dgpu is set)
-		- fan1_input / fan1_label ("CPU Fan"): (EC 0x0464 << 8) | EC 0x0465 RPM
-		- fan2_input / fan2_label ("GPU Fan"): (EC 0x046C << 8) | EC 0x046B RPM
-		  (visible when fan_channels >= 2)
-		- pwm1 / pwm2: EC 0x1804 / 0x1809 duty scaled from 0..200 to 0..255
-		  (read-only)
+		hardware fan tables, driven by model-scoped EC addresses in
+		struct uniwill_ec_regmap (channels whose register addresses are 0
+		are automatically hidden):
+		- temp1_input / temp1_label ("EC CPU"): reg_temp_cpu (0x043E) in mC
+		- temp2_input / temp2_label ("EC GPU"): reg_temp_gpu (0x044F) in mC
+		  (visible when has_dgpu is set and reg_temp_gpu != 0)
+		- fan1_input / fan1_label ("CPU Fan"): reg_fan1_rpm_{hi,lo}
+		  ((0x0464 << 8) | 0x0465 RPM)
+		- fan2_input / fan2_label ("GPU Fan"): reg_fan2_rpm_{hi,lo}
+		  ((0x046C << 8) | 0x046B RPM; visible when fan_channels >= 2)
+		- fan3_input / fan3_label ("Mid Fan"): reg_fan3_rpm_{hi,lo}
+		  (visible on 3-fan models once reg_fan3_rpm_{hi,lo} are populated)
+		- pwm1 / pwm2 / pwm3: reg_fan{1,2,3}_pwm (0x1804 / 0x1809 / ...)
+		  duty scaled from 0..200 to 0..255 (read-only)
 
 What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/ctgp_offset
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/ctgp_offset_max
 What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/db_offset
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/db_offset_max
 What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/ctgp_enable
 What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/db_enable
 What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/tpp_offset
@@ -211,10 +228,15 @@ Description:
 		NVIDIA cTGP and Dynamic Boost EC controls exposed by the
 		tuxedo_nb02_nvidia_power_ctrl module (bound on Uniwill laptops with
 		NVIDIA RTX 3000+ dGPUs):
-		- ctgp_offset (EC 0x0744): cTGP offset in Watts, bounded to 0..25
-		  (returns -ERANGE outside bounds; hidden on unsupported IBP boards)
+		- ctgp_offset (EC 0x0744): cTGP offset in Watts, bounded to
+		  0..ctgp_offset_max (default 25, configurable up to 50 via module
+		  parameter ctgp_offset_max; returns -ERANGE outside bounds;
+		  hidden on unsupported IBP boards)
+		- ctgp_offset_max (ro): active cTGP offset ceiling in Watts
 		- db_offset (EC 0x0746): Dynamic Boost maximum offset in Watts,
-		  bounded to 0..25 (returns -ERANGE outside bounds)
+		  bounded to 0..db_offset_max (default 25, configurable up to 50
+		  via module parameter db_offset_max; returns -ERANGE outside bounds)
+		- db_offset_max (ro): active Dynamic Boost offset ceiling in Watts
 		- ctgp_enable (EC 0x0743 bit 2): 0/1 toggle (hidden on unsupported
 		  IBP boards); maintains general enable bit 0 automatically
 		- db_enable (EC 0x0743 bit 1): 0/1 toggle; maintains general enable

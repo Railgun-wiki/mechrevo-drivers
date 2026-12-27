@@ -63,7 +63,29 @@ struct uniwill_ec_regmap {
 	u8 fan_gpu_up_temp_offset;
 	u8 fan_gpu_down_temp_offset;
 	u8 fan_boost_bit;
+	u8 has_fan_boost;
+	u8 has_over_boost;
+	u8 has_fan_quiet;
+	u8 has_ec_defaults;
 	u8 has_tdp_control;
+	u16 reg_default_gaming_base;
+	u16 reg_default_office_base;
+	u16 reg_default_turbo_base;
+	u16 reg_default_gaming_tcc;
+	u16 reg_default_office_tcc;
+	u16 reg_default_turbo_tcc;
+	u16 reg_adapter_type;
+	u16 reg_temp_cpu;
+	u16 reg_temp_gpu;
+	u16 reg_fan1_rpm_hi;
+	u16 reg_fan1_rpm_lo;
+	u16 reg_fan2_rpm_hi;
+	u16 reg_fan2_rpm_lo;
+	u16 reg_fan3_rpm_hi;
+	u16 reg_fan3_rpm_lo;
+	u16 reg_fan1_pwm;
+	u16 reg_fan2_pwm;
+	u16 reg_fan3_pwm;
 	int tdp_spl_min;
 	int tdp_spl_max;
 	int tdp_sppt_min;
@@ -103,6 +125,10 @@ static const struct uniwill_ec_regmap default_uniwill_regmap = {
 	.fan_gpu_up_temp_offset = 0,
 	.fan_gpu_down_temp_offset = 0,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 0,
+	.has_over_boost = 0,
+	.has_fan_quiet = 0,
+	.has_ec_defaults = 0,
 	.has_tdp_control = 0,
 	.tdp_spl_min = 5,
 	.tdp_spl_max = 45,
@@ -143,6 +169,10 @@ static const struct uniwill_ec_regmap generic_uniwill_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 0,
+	.has_fan_quiet = 0,
+	.has_ec_defaults = 0,
 	.has_tdp_control = 0,
 	.tdp_spl_min = 5,
 	.tdp_spl_max = 45,
@@ -183,7 +213,26 @@ static const struct uniwill_ec_regmap gm5hg0a_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 1,
+	.has_fan_quiet = 1,
+	.has_ec_defaults = 1,
 	.has_tdp_control = 1,
+	.reg_default_gaming_base = 0x0730,
+	.reg_default_office_base = 0x0734,
+	.reg_default_turbo_base = 0x07A7,
+	.reg_default_gaming_tcc = 0x07D8,
+	.reg_default_office_tcc = 0x07D9,
+	.reg_default_turbo_tcc = 0x07DA,
+	.reg_adapter_type = 0x049F,
+	.reg_temp_cpu = 0x043E,
+	.reg_temp_gpu = 0x044F,
+	.reg_fan1_rpm_hi = 0x0464,
+	.reg_fan1_rpm_lo = 0x0465,
+	.reg_fan2_rpm_hi = 0x046C,
+	.reg_fan2_rpm_lo = 0x046B,
+	.reg_fan1_pwm = 0x1804,
+	.reg_fan2_pwm = 0x1809,
 	.tdp_spl_min = 5,
 	.tdp_spl_max = 90,
 	.tdp_sppt_min = 5,
@@ -223,7 +272,26 @@ static const struct uniwill_ec_regmap gm5ixxa_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 1,
+	.has_fan_quiet = 1,
+	.has_ec_defaults = 1,
 	.has_tdp_control = 1,
+	.reg_default_gaming_base = 0x0730,
+	.reg_default_office_base = 0x0734,
+	.reg_default_turbo_base = 0x07A7,
+	.reg_default_gaming_tcc = 0x07D8,
+	.reg_default_office_tcc = 0x07D9,
+	.reg_default_turbo_tcc = 0x07DA,
+	.reg_adapter_type = 0x049F,
+	.reg_temp_cpu = 0x043E,
+	.reg_temp_gpu = 0x044F,
+	.reg_fan1_rpm_hi = 0x0464,
+	.reg_fan1_rpm_lo = 0x0465,
+	.reg_fan2_rpm_hi = 0x046C,
+	.reg_fan2_rpm_lo = 0x046B,
+	.reg_fan1_pwm = 0x1804,
+	.reg_fan2_pwm = 0x1809,
 	.tdp_spl_min = 25,
 	.tdp_spl_max = 140,
 	.tdp_sppt_min = 25,
@@ -263,7 +331,30 @@ static const struct uniwill_ec_regmap gm6ixxb_regmap = {
 	.fan_gpu_up_temp_offset = 0x30,
 	.fan_gpu_down_temp_offset = 0x40,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 1,
+	.has_fan_quiet = 1,
+	.has_ec_defaults = 1,
 	.has_tdp_control = 1,
+	.reg_default_gaming_base = 0x0730,
+	.reg_default_office_base = 0x0734,
+	.reg_default_turbo_base = 0x07A7,
+	.reg_default_gaming_tcc = 0x07D8,
+	.reg_default_office_tcc = 0x07D9,
+	.reg_default_turbo_tcc = 0x07DA,
+	.reg_adapter_type = 0x049F,
+	.reg_temp_cpu = 0x043E,
+	.reg_temp_gpu = 0x044F,
+	.reg_fan1_rpm_hi = 0x0464,
+	.reg_fan1_rpm_lo = 0x0465,
+	.reg_fan2_rpm_hi = 0x046C,
+	.reg_fan2_rpm_lo = 0x046B,
+	/* 3rd fan RPM/PWM EC addresses left 0 until verified on GM6IXxB hardware. */
+	.reg_fan3_rpm_hi = 0x0000,
+	.reg_fan3_rpm_lo = 0x0000,
+	.reg_fan1_pwm = 0x1804,
+	.reg_fan2_pwm = 0x1809,
+	.reg_fan3_pwm = 0x0000,
 	.tdp_spl_min = 25,
 	.tdp_spl_max = 140,
 	.tdp_sppt_min = 25,
@@ -303,7 +394,26 @@ static const struct uniwill_ec_regmap gmxrgxx_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 1,
+	.has_fan_quiet = 1,
+	.has_ec_defaults = 1,
 	.has_tdp_control = 1,
+	.reg_default_gaming_base = 0x0730,
+	.reg_default_office_base = 0x0734,
+	.reg_default_turbo_base = 0x07A7,
+	.reg_default_gaming_tcc = 0x07D8,
+	.reg_default_office_tcc = 0x07D9,
+	.reg_default_turbo_tcc = 0x07DA,
+	.reg_adapter_type = 0x049F,
+	.reg_temp_cpu = 0x043E,
+	.reg_temp_gpu = 0x044F,
+	.reg_fan1_rpm_hi = 0x0464,
+	.reg_fan1_rpm_lo = 0x0465,
+	.reg_fan2_rpm_hi = 0x046C,
+	.reg_fan2_rpm_lo = 0x046B,
+	.reg_fan1_pwm = 0x1804,
+	.reg_fan2_pwm = 0x1809,
 	.tdp_spl_min = 5,
 	.tdp_spl_max = 90,
 	.tdp_sppt_min = 5,
@@ -343,6 +453,10 @@ static const struct uniwill_ec_regmap unsupported_non_tongfang_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 0,
+	.has_over_boost = 0,
+	.has_fan_quiet = 0,
+	.has_ec_defaults = 0,
 	.has_tdp_control = 0,
 	.tdp_spl_min = 0,
 	.tdp_spl_max = 0,
@@ -383,6 +497,10 @@ static const struct uniwill_ec_regmap wujie14p_regmap = {
 	.fan_gpu_up_temp_offset = 0x00,
 	.fan_gpu_down_temp_offset = 0x00,
 	.fan_boost_bit = 6,
+	.has_fan_boost = 1,
+	.has_over_boost = 0,
+	.has_fan_quiet = 0,
+	.has_ec_defaults = 0,
 	.has_tdp_control = 1,
 	.tdp_spl_min = 15,
 	.tdp_spl_max = 54,
