@@ -55,6 +55,31 @@ typedef uint32_t u32;
 #define WRITE_ONCE(n, v) ((n) = (v))
 #define pr_err(...) ((void)0)
 #define pr_warn(...) ((void)0)
+#define pr_debug(...) ((void)0)
+#define CONFIG_SUSPEND 1
+#define PM_SUSPEND_ON 0
+#define PM_SUSPEND_TO_IDLE 1
+#define PM_SUSPEND_MEM 3
+#define I8042_CMD_CTL_RCTR 0x0120
+#define I8042_CMD_CTL_WCTR 0x1060
+#define I8042_CMD_KBD_ENABLE 0x00ae
+static int pm_suspend_target_state = PM_SUSPEND_ON;
+static bool uniwill_s2idle_i8042_ctr_valid;
+static unsigned char uniwill_s2idle_i8042_ctr;
+static unsigned char fake_i8042_ctr = 0x65;
+static bool fake_i8042_locked;
+static int fake_i8042_fail_cmd;
+static unsigned fake_i8042_wctr_calls, fake_i8042_kbd_enable_calls;
+static void i8042_lock_chip(void) { assert(!fake_i8042_locked); fake_i8042_locked = true; }
+static void i8042_unlock_chip(void) { assert(fake_i8042_locked); fake_i8042_locked = false; }
+static int i8042_command(unsigned char *param, int cmd) {
+    assert(fake_i8042_locked);
+    if (cmd == fake_i8042_fail_cmd) return -EIO;
+    if (cmd == I8042_CMD_CTL_RCTR) { *param = fake_i8042_ctr; return 0; }
+    if (cmd == I8042_CMD_CTL_WCTR) { fake_i8042_ctr = *param; fake_i8042_wctr_calls++; return 0; }
+    if (cmd == I8042_CMD_KBD_ENABLE) { fake_i8042_kbd_enable_calls++; return 0; }
+    return -EINVAL;
+}
 #define UNIWILL_MODE_OFFICE_BIT 1
 #define UNIWILL_MODE_GAMING_BIT 2
 #define UNIWILL_MODE_TURBO_BIT 4
@@ -233,6 +258,34 @@ int main(void) {
     uniwill_set_custom_profile_mode(false);
     assert(ec[0x0727] == 0xcb && writes == 1);
     assert(uniwill_mechrevo_set_perf_profile(1) == -EOPNOTSUPP);
+    /* s2idle i8042 CTR save & resume_early restore on GM5HG0A. */
+    reset(0xa0, false);
+    fake_i8042_ctr = 0x65; fake_i8042_fail_cmd = 0;
+    fake_i8042_wctr_calls = fake_i8042_kbd_enable_calls = 0;
+    pm_suspend_target_state = PM_SUSPEND_TO_IDLE;
+    uniwill_s2idle_i8042_save();
+    assert(uniwill_s2idle_i8042_ctr_valid && uniwill_s2idle_i8042_ctr == 0x65);
+    fake_i8042_ctr = 0x61; /* simulate EC losing SYS bit across S0i3 */
+    assert(uniwill_keyboard_resume_early(NULL) == 0);
+    assert(!uniwill_s2idle_i8042_ctr_valid && !fake_i8042_locked);
+    assert(fake_i8042_ctr == 0x65 && fake_i8042_wctr_calls == 1 && fake_i8042_kbd_enable_calls == 1);
+    /* Calling resume_early a second time is a no-op. */
+    assert(uniwill_keyboard_resume_early(NULL) == 0);
+    assert(fake_i8042_wctr_calls == 1 && fake_i8042_kbd_enable_calls == 1);
+    /* Non-s2idle (S3) and non-GM5HG0A must skip i8042 save/restore. */
+    pm_suspend_target_state = PM_SUSPEND_MEM;
+    uniwill_s2idle_i8042_save();
+    assert(!uniwill_s2idle_i8042_ctr_valid);
+    pm_suspend_target_state = PM_SUSPEND_TO_IDLE;
+    vendor = "TUXEDO";
+    uniwill_s2idle_i8042_save();
+    assert(!uniwill_s2idle_i8042_ctr_valid);
+    /* Failed RCTR on suspend must not leave stale saved state. */
+    reset(0xa0, false);
+    pm_suspend_target_state = PM_SUSPEND_TO_IDLE;
+    fake_i8042_fail_cmd = I8042_CMD_CTL_RCTR;
+    uniwill_s2idle_i8042_save();
+    assert(!uniwill_s2idle_i8042_ctr_valid && !fake_i8042_locked);
     puts("performance transactions, resume guard, notification locks and fault recovery passed");
     return 0;
 }
@@ -240,6 +293,9 @@ int main(void) {
         source = (preamble + function(KEYBOARD, "uniwill_mechrevo_native_mode_control") +
                   code + function(KEYBOARD, "uniwill_set_custom_profile_mode") +
                   "\n".join(setters + getters) +
+                  function(KEYBOARD, "uniwill_s2idle_i8042_save") +
+                  function(KEYBOARD, "uniwill_s2idle_i8042_restore") +
+                  function(KEYBOARD, "uniwill_keyboard_resume_early") +
                   function(KEYBOARD, "uniwill_keyboard_resume") +
                   function(IOCTL, "uw_set_performance_profile_v1") +
                   function(IOCTL, "uw_set_tdp") + main)

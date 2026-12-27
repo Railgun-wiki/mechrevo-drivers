@@ -3,8 +3,10 @@
 *.ko
 *.mod
 *.mod.c
+*.mod.S
 *.o
 *.o.d
+.depcheck.mk
 modules.order
 Module.symvers
 

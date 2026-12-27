@@ -15,7 +15,7 @@ Standalone Mechrevo / Uniwill Linux kernel driver repository based on upstream [
    - Guards legacy `0x0741` manual-mode EC writes in probe, remove, and resume (`v4.26.1`) behind `(!regmap || !regmap->has_fan_table)` so modern hardware fan tables are never disrupted.
 2. **Performance Mode, Mode Button & Platform Profile (`perf_mode`, `power_led_mode`, `platform_profile`)**
    - Atomic EC transactions across `0x0751`, `0x0726`, `0x0727`, and `0x07A5` with readback verification and rollback on failure.
-   - On `GM5HG0A`, probe observes and preserves the EC startup mode, WMI mode-button events cycle `office -> gaming -> turbo -> office` (`custom -> office`), and suspend/resume preserves only the prior custom light bit.
+   - On `GM5HG0A`, probe observes and preserves the EC startup mode, WMI mode-button events cycle `office -> gaming -> turbo -> office` (`custom -> office`), suspend/resume preserves only the prior custom light bit, and `s2idle` suspend/`resume_early` saves and restores the i8042 controller command byte (`WCTR` + `KBD_ENABLE`) before `atkbd` resumes so the built-in keyboard recovers cleanly from AMD S0i3.
 3. **CPU Power & Thermal Limits (`tdp_spl`, `tdp_sppt`, `tdp_fppt`, `tcc_offset`)**
    - Exposes custom SPL/sPPT/fPPT (`0x0783`–`0x0785`, with `0x0727 bit 7` PL4×2 scaling) and TCC (`0x0786`) with model bounds and post-write readback verification.
 4. **Read-Only EC Factory Defaults & Adapter Diagnostics (`ec_defaults/*`)**

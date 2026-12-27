@@ -36,6 +36,7 @@
 #include <linux/slab.h>
 #include <linux/i8042.h>
 #include <linux/serio.h>
+#include <linux/suspend.h>
 #include <acpi/battery.h>
 #include "uniwill_interfaces.h"
 #include "uniwill_leds.h"
@@ -84,6 +85,8 @@ static atomic_t uniwill_mode_key_pending = ATOMIC_INIT(0);
 static bool uniwill_mode_key_enabled;
 static bool uniwill_suspend_light_valid;
 static u8 uniwill_suspend_light;
+static bool uniwill_s2idle_i8042_ctr_valid;
+static unsigned char uniwill_s2idle_i8042_ctr;
 
 bool uniwill_mechrevo_native_mode_control(void)
 {
@@ -4522,7 +4525,65 @@ static void uniwill_keyboard_remove(struct platform_device *dev)
 #endif
 }
 
-static int uniwill_keyboard_suspend(struct platform_device *dev, pm_message_t state)
+static void uniwill_s2idle_i8042_save(void)
+{
+#ifdef CONFIG_SUSPEND
+	unsigned char ctr = 0;
+	int ret;
+
+	uniwill_s2idle_i8042_ctr_valid = false;
+	if (!uniwill_mechrevo_native_mode_control())
+		return;
+	if (pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
+		return;
+
+	i8042_lock_chip();
+	ret = i8042_command(&ctr, I8042_CMD_CTL_RCTR);
+	i8042_unlock_chip();
+
+	if (ret) {
+		pr_warn("Failed to read i8042 CTR before s2idle: %d\n", ret);
+		return;
+	}
+
+	uniwill_s2idle_i8042_ctr = ctr;
+	uniwill_s2idle_i8042_ctr_valid = true;
+	pr_debug("s2idle i8042 CTR saved: 0x%02x\n", ctr);
+#endif
+}
+
+static void uniwill_s2idle_i8042_restore(void)
+{
+#ifdef CONFIG_SUSPEND
+	unsigned char ctr_before = 0, ctr_target;
+	int ret;
+
+	if (!uniwill_s2idle_i8042_ctr_valid)
+		return;
+	uniwill_s2idle_i8042_ctr_valid = false;
+
+	ctr_target = uniwill_s2idle_i8042_ctr;
+
+	i8042_lock_chip();
+	ret = i8042_command(&ctr_before, I8042_CMD_CTL_RCTR);
+	if (!ret)
+		pr_debug("s2idle i8042 CTR before restore: 0x%02x (saved 0x%02x)\n",
+			 ctr_before, ctr_target);
+	else
+		pr_warn("s2idle i8042 RCTR before restore failed: %d\n", ret);
+
+	ret = i8042_command(&ctr_target, I8042_CMD_CTL_WCTR);
+	if (ret)
+		pr_warn("s2idle i8042 WCTR(0x%02x) failed: %d\n", ctr_target, ret);
+
+	ret = i8042_command(NULL, I8042_CMD_KBD_ENABLE);
+	if (ret)
+		pr_warn("s2idle i8042 KBD_ENABLE failed: %d\n", ret);
+	i8042_unlock_chip();
+#endif
+}
+
+static int uniwill_keyboard_suspend(struct device *dev)
 {
 	struct uniwill_device_features_t *uw_feats = &uniwill_device_features;
 	u8 data;
@@ -4553,10 +4614,17 @@ static int uniwill_keyboard_suspend(struct platform_device *dev, pm_message_t st
 		direct_fan_control_current_value_fan1_suspend_save = direct_fan_control_current_value_fan1;
 		uw_set_fan_auto();
 	}
+	uniwill_s2idle_i8042_save();
 	return 0;
 }
 
-static int uniwill_keyboard_resume(struct platform_device *dev)
+static int uniwill_keyboard_resume_early(struct device *dev)
+{
+	uniwill_s2idle_i8042_restore();
+	return 0;
+}
+
+static int uniwill_keyboard_resume(struct device *dev)
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
 	struct uniwill_device_features_t *uw_feats = &uniwill_device_features;
@@ -4596,14 +4664,20 @@ static int uniwill_keyboard_resume(struct platform_device *dev)
 	return 0;
 }
 
+static const struct dev_pm_ops uniwill_keyboard_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(uniwill_keyboard_suspend, uniwill_keyboard_resume)
+#ifdef CONFIG_PM_SLEEP
+	.resume_early = uniwill_keyboard_resume_early,
+#endif
+};
+
 static struct platform_driver platform_driver_uniwill = {
 	.remove = uniwill_keyboard_remove,
-	.suspend = uniwill_keyboard_suspend,
-	.resume = uniwill_keyboard_resume,
 	.driver =
 		{
 			.name = DRIVER_NAME,
 			.owner = THIS_MODULE,
+			.pm = &uniwill_keyboard_pm_ops,
 		},
 };
 
