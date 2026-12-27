@@ -20,6 +20,7 @@
 
 #include <linux/dmi.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/pci.h>
@@ -27,6 +28,78 @@
 #include "../uniwill_interfaces.h"
 
 #define __unused __attribute__((unused))
+
+#define NVIDIA_POWER_CTRL_CTGP_OFFSET_MAX	25
+#define NVIDIA_POWER_CTRL_DB_OFFSET_MAX		25
+
+static DEFINE_MUTEX(nvidia_power_ctrl_lock);
+
+static int nvidia_power_ctrl_checked_write(u16 addr, u8 value)
+{
+	u8 readback = 0;
+	int result = uniwill_write_ec_ram(addr, value);
+
+	if (result < 0)
+		return result;
+
+	result = uniwill_read_ec_ram(addr, &readback);
+	if (result < 0)
+		return result;
+
+	return readback == value ? 0 : -EIO;
+}
+
+static int nvidia_power_ctrl_write_bounded(u16 addr, u8 value, u8 max_val)
+{
+	u8 previous = 0;
+	int result;
+
+	if (value > max_val)
+		return -ERANGE;
+
+	mutex_lock(&nvidia_power_ctrl_lock);
+	result = uniwill_read_ec_ram(addr, &previous);
+	if (result < 0)
+		goto out;
+
+	if (value != previous) {
+		result = nvidia_power_ctrl_checked_write(addr, value);
+		if (result < 0)
+			nvidia_power_ctrl_checked_write(addr, previous);
+	}
+out:
+	mutex_unlock(&nvidia_power_ctrl_lock);
+	return result;
+}
+
+static int nvidia_power_ctrl_set_enable_bit(u8 bit, bool enable)
+{
+	u8 previous = 0, next = 0;
+	int result;
+
+	mutex_lock(&nvidia_power_ctrl_lock);
+	result = uniwill_read_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, &previous);
+	if (result < 0)
+		goto out;
+
+	if (enable) {
+		next = previous | UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE | bit;
+	} else {
+		next = previous & ~bit;
+		if (!(next & (UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE |
+			      UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE)))
+			next &= ~UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE;
+	}
+
+	if (next != previous) {
+		result = nvidia_power_ctrl_checked_write(UW_EC_REG_CTGP_DB_ENABLE, next);
+		if (result < 0)
+			nvidia_power_ctrl_checked_write(UW_EC_REG_CTGP_DB_ENABLE, previous);
+	}
+out:
+	mutex_unlock(&nvidia_power_ctrl_lock);
+	return result;
+}
 
 static ssize_t ctgp_offset_show(struct device * __unused dev,
 				struct device_attribute * __unused attr,
@@ -52,7 +125,9 @@ static ssize_t ctgp_offset_store(struct device * __unused dev,
 	if (result < 0)
 		return result;
 
-	result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_CTGP_OFFSET, data);
+	result = nvidia_power_ctrl_write_bounded(UW_EC_REG_CTGP_DB_CTGP_OFFSET,
+						 data,
+						 NVIDIA_POWER_CTRL_CTGP_OFFSET_MAX);
 	if (result < 0)
 		return result;
 
@@ -60,7 +135,6 @@ static ssize_t ctgp_offset_store(struct device * __unused dev,
 }
 DEVICE_ATTR_RW(ctgp_offset);
 
-#ifdef DEBUG
 static ssize_t db_offset_show(struct device * __unused dev,
 			      struct device_attribute * __unused attr,
 			      char *buf)
@@ -85,7 +159,9 @@ static ssize_t db_offset_store(struct device * __unused dev,
 	if (result < 0)
 		return result;
 
-	result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_DB_OFFSET, data);
+	result = nvidia_power_ctrl_write_bounded(UW_EC_REG_CTGP_DB_DB_OFFSET,
+						 data,
+						 NVIDIA_POWER_CTRL_DB_OFFSET_MAX);
 	if (result < 0)
 		return result;
 
@@ -111,39 +187,16 @@ static ssize_t ctgp_enable_store(struct device * __unused dev,
 				 const char *buf, size_t count)
 {
 	int result = 0;
-	u8 data = 0;
 	bool enable = false;
 
 	result = kstrtobool(buf, &enable);
 	if (result < 0)
 		return result;
 
-	result = uniwill_read_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, &data);
+	result = nvidia_power_ctrl_set_enable_bit(UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE,
+						  enable);
 	if (result < 0)
 		return result;
-
-	if (enable) {
-		result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data |
-					      UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE |
-					      UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE);
-		if (result < 0)
-			return result;
-	}
-	else {
-		if (data & UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE) {
-			result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data &
-						      ~UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE);
-			if (result < 0)
-				return result;
-		}
-		else {
-			result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data &
-						      ~(UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE |
-						      UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE));
-			if (result < 0)
-				return result;
-		}
-	}
 
 	return count;
 }
@@ -167,39 +220,16 @@ static ssize_t db_enable_store(struct device * __unused dev,
 			       const char *buf, size_t count)
 {
 	int result = 0;
-	u8 data = 0;
 	bool enable = false;
 
 	result = kstrtobool(buf, &enable);
 	if (result < 0)
 		return result;
 
-	result = uniwill_read_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, &data);
+	result = nvidia_power_ctrl_set_enable_bit(UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE,
+						  enable);
 	if (result < 0)
 		return result;
-
-	if (enable) {
-		result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data |
-					      UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE |
-					      UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE);
-		if (result < 0)
-			return result;
-	}
-	else {
-		if (data & UW_EC_REG_CTGP_DB_ENABLE_BIT_CTGP_ENABLE) {
-			result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data &
-						      ~UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE);
-			if (result < 0)
-				return result;
-		}
-		else {
-			result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_ENABLE, data &
-						      ~(UW_EC_REG_CTGP_DB_ENABLE_BIT_DB_ENABLE |
-						      UW_EC_REG_CTGP_DB_ENABLE_BIT_GENERAL_ENABLE));
-			if (result < 0)
-				return result;
-		}
-	}
 
 	return count;
 }
@@ -229,14 +259,13 @@ static ssize_t tpp_offset_store(struct device * __unused dev,
 	if (result < 0)
 		return result;
 
-	result = uniwill_write_ec_ram(UW_EC_REG_CTGP_DB_TPP_OFFSET, data);
+	result = nvidia_power_ctrl_write_bounded(UW_EC_REG_CTGP_DB_TPP_OFFSET, data, 255);
 	if (result < 0)
 		return result;
 
 	return count;
 }
 DEVICE_ATTR_RW(tpp_offset);
-#endif // DEBUG
 
 static int __init init_db_and_ctgp(void)
 {
@@ -289,7 +318,6 @@ static int __init init_sysfs_attrs(struct platform_device *pdev)
 			return result;
 	}
 
-#ifdef DEBUG
 	result = sysfs_create_file(&pdev->dev.kobj, &dev_attr_db_offset.attr);
 	if (result)
 		return result;
@@ -307,7 +335,6 @@ static int __init init_sysfs_attrs(struct platform_device *pdev)
 	result = sysfs_create_file(&pdev->dev.kobj, &dev_attr_tpp_offset.attr);
 	if (result)
 		return result;
-#endif // DEBUG
 
 	return 0;
 }
