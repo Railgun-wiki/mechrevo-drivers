@@ -1,81 +1,124 @@
 What:		/sys/devices/platform/tuxedo_keyboard/perf_mode
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Platform performance mode selection. Reading returns the
 		current mode ("office", "gaming", "turbo", "custom", or "unknown").
 		Writing sets the mode register (EC 0x0751) and updates the
-		corresponding power LED indicators:
+		corresponding power LED indicators (EC 0x07A5 bits[1:0]) while
+		preserving FanBoost (0x0751 bit 6), fan_quiet (0x07A5 bit 2),
+		and over_boost (0x07A5 bit 4):
 		- "office": Power saving mode (EC 0xA0, LED mode 0)
 		- "gaming": Balanced / Gaming mode (EC 0x00, LED mode 1)
 		- "turbo": Maximum performance mode (EC 0x10, LED mode 2)
-		- "custom": User defined mode (EC 0x0726 bit 7 active, base mode at 0x0751)
+		- "custom": User defined mode (EC 0x0726 bit 7 active, 0x0727 bit 6
+		  custom light set, base mode at 0x0751)
 
 What:		/sys/devices/platform/tuxedo_keyboard/power_led_mode
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Direct control of the multi-color power LED indicator (EC 0x07A5).
 		Reading returns the current LED mode index (0..3).
-		Writing applies an atomic read-modify-write on bits 1:0 of the
-		status register while strictly preserving the silent (bit 2) and
-		over boost (bit 4) status bits.
+		Writing applies an atomic read-modify-write on bits[1:0] of the
+		status register while strictly preserving the fan_quiet (bit 2)
+		and over_boost (bit 4) status bits.
 
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_spl
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_spl_min
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_spl_max
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		AMD CPU Sustained Power Limit (SPL / PL1) in Watts.
+		CPU Sustained Power Limit (SPL / PL1, EC 0x0783) in Watts.
 		Writing tdp_spl clamps the input value between tdp_spl_min
 		and tdp_spl_max and performs post-write readback verification
-		returning -EIO on failure.
+		returning -EIO on failure. Note: preset modes (office/gaming/turbo)
+		normally leave 0x0783-0x0786 at 0; inspect ec_defaults/* for the
+		EC factory preset limits.
 
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_sppt
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_sppt_min
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_sppt_max
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		AMD CPU Slow Package Power Tracking limit (sPPT / PL2) in Watts.
+		CPU Slow Package Power Tracking limit (sPPT / PL2, EC 0x0784) in Watts.
 		Writing clamps the value within [tdp_sppt_min, tdp_sppt_max]
-		and verifies written value against EC register.
+		and verifies the written value against the EC register.
 
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_fppt
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_fppt_min
 What:		/sys/devices/platform/tuxedo_keyboard/tdp_fppt_max
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		AMD CPU Fast Package Power Tracking limit (fPPT / PL4) in Watts.
+		CPU Fast Package Power Tracking limit (fPPT / PL4, EC 0x0785) in Watts.
 		Writing clamps the value within [tdp_fppt_min, tdp_fppt_max]
-		and verifies written value against EC register. If PL4 double
-		flag (0x0727 bit 7) is enabled, value is scaled accordingly.
+		and verifies the written value against the EC register. If PL4 double
+		flag (EC 0x0727 bit 7) is enabled, the value is scaled by 2 W/LSB.
 
 What:		/sys/devices/platform/tuxedo_keyboard/tcc_offset
 What:		/sys/devices/platform/tuxedo_keyboard/tcc_offset_min
 What:		/sys/devices/platform/tuxedo_keyboard/tcc_offset_max
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		CPU EC 0x0786: AMD models use an absolute target temperature
-		(degrees C); Intel models use degrees below TjMax (0..20).
-		Writing outside the model's min/max returns ERANGE instead of
-		clamping; bit 7 is asserted as the hardware enable flag.
+		CPU EC 0x0786 thermal wall: AMD models use an absolute target
+		temperature (degrees C); Intel models use degrees below TjMax
+		(0..20). Writing outside the model's min/max returns -ERANGE
+		instead of clamping; bit 7 is asserted as the hardware enable flag.
+
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_tdp_spl
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_tdp_sppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_tdp_fppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_dstate
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_tdp_spl
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_tdp_sppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_tdp_fppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_dstate
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_tdp_spl
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_tdp_sppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_tdp_fppt
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_dstate
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/gaming_tcc
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/office_tcc
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/turbo_tcc
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/pl4_double_flag
+What:		/sys/devices/platform/tuxedo_keyboard/ec_defaults/adapter_type
+Date:		December 2026
+KernelVersion:	6.1
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
+Description:
+		Read-only EC factory per-mode default power/thermal limits and
+		power diagnostics. Created only on models with TDP control;
+		turbo_* attributes are hidden on models without turbo support.
+		Register mapping (following Uniwill ECSpec):
+		- Gaming defaults: 0x0730 (SPL), 0x0731 (sPPT), 0x0732 (fPPT),
+		  0x0733 (D-State raw byte)
+		- Office defaults: 0x0734 (SPL), 0x0735 (sPPT), 0x0736 (fPPT),
+		  0x0737 (D-State raw byte)
+		- Turbo defaults:  0x07A7 (SPL), 0x07A8 (sPPT), 0x07A9 (fPPT),
+		  0x07AA (D-State raw byte)
+		- Factory TCC:     0x07D8 (gaming), 0x07D9 (office), 0x07DA (turbo),
+		  masked with 0x7f (degrees C or offset depending on CPU vendor)
+		- pl4_double_flag: EC 0x0727 bit 7 (0 or 1); when 1, *_tdp_fppt
+		  values are multiplied by 2 to report Watts
+		- adapter_type:    EC 0x049F bits[6:3] (ACPI DSDT ADPT code;
+		  e.g. Type-C PD vs full-wattage DC barrel adapter)
 
 What:		/sys/devices/platform/tuxedo_keyboard/fan_curve1
 What:		/sys/devices/platform/tuxedo_keyboard/fan_curve2
 What:		/sys/devices/platform/tuxedo_keyboard/fan_curve3
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Raw 16-point logical fan table attributes. FanTable1p5 exposes its
 		CPU/GPU channels as fan_curve1/fan_curve2. FanTable2p0 exposes physical
@@ -90,40 +133,94 @@ Description:
 		Successful writes assert 0x07C6 bit 2 and 0x07C5 bit 7.
 
 What:		/sys/devices/platform/tuxedo_keyboard/fan_boost
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Fan boost (full fan 100% speed) control via EC 0x0751 bit 6 (0x40).
 		Reading returns 1 if boost is active, 0 otherwise.
 		Writing 1 or 0 toggles bit 6 of EC performance register 0x0751.
 
 What:		/sys/devices/platform/tuxedo_keyboard/over_boost
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
-		OverBoost indicator status via EC 0x07A5 bit 4 (0x10).
+		OverBoost indicator control via EC 0x07A5 bit 4 (0x10).
 		Reading returns 1 if overboost is active, 0 otherwise.
+		Writing 1 or 0 applies an atomic read-modify-write on bit 4.
+
+What:		/sys/devices/platform/tuxedo_keyboard/fan_quiet
+Date:		December 2026
+KernelVersion:	6.1
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
+Description:
+		Quiet fan mode bit control via EC 0x07A5 bit 2 (0x04).
+		Reading returns 1 if quiet fan mode is enabled, 0 otherwise.
+		Writing 1 or 0 performs a locked atomic read-modify-write on bit 2
+		with readback verification and rollback on failure, preserving
+		power_led_mode (bits[1:0]) and over_boost (bit 4).
 
 What:		/sys/devices/platform/tuxedo_keyboard/dgpu_power
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Discrete GPU PCIe slot power status and restricted restore control.
 		Reading calls ACPI AMW0.OEMG(0x0300, 2) and returns 1 if powered
 		(0xAA) or 0 if cut (0x55). Writing 1 may restore an already-cut
 		rail and verifies its status. Writing 0 while powered returns
-		EOPNOTSUPP: a safe OS eject / firmware _PSC handshake is not yet
+		-EOPNOTSUPP: a safe OS eject / firmware _PSC handshake is not yet
 		established. The reboot-time display MUX is separate from this rail.
 
 What:		/sys/devices/platform/tuxedo_keyboard/mux_scheme
-Date:		September 2026
+Date:		December 2026
 KernelVersion:	6.1
-Contact:	OpenMechrevo Authors <dev@openmechrevo.org>
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
 Description:
 		Display MUX NVRAM variable scheme. Returns "amd" (0=MSHybrid, 1=dGPU,
 		2=iGPU), "intel" (4=MSHybrid, 2=dGPU, 1=iGPU), or "none" on platforms
 		without physical display MUX switching hardware. Automatically hidden
 		on motherboards without discrete graphics.
+
+What:		/sys/class/hwmon/hwmonX/ (name = mechrevo_ec)
+Date:		December 2026
+KernelVersion:	6.1
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
+Description:
+		Read-only hwmon telemetry device registered on matched models with
+		hardware fan tables:
+		- temp1_input / temp1_label ("EC CPU"): EC 0x043E in millidegrees C
+		- temp2_input / temp2_label ("EC GPU"): EC 0x044F in millidegrees C
+		  (visible when has_dgpu is set)
+		- fan1_input / fan1_label ("CPU Fan"): (EC 0x0464 << 8) | EC 0x0465 RPM
+		- fan2_input / fan2_label ("GPU Fan"): (EC 0x046C << 8) | EC 0x046B RPM
+		  (visible when fan_channels >= 2)
+		- pwm1 / pwm2: EC 0x1804 / 0x1809 duty scaled from 0..200 to 0..255
+		  (read-only)
+
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/ctgp_offset
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/db_offset
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/ctgp_enable
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/db_enable
+What:		/sys/devices/platform/tuxedo_nvidia_power_ctrl/tpp_offset
+Date:		December 2026
+KernelVersion:	6.1
+Contact:	mechrevo-drivers maintainers <https://github.com/Railgun-wiki/mechrevo-drivers>
+Description:
+		NVIDIA cTGP and Dynamic Boost EC controls exposed by the
+		tuxedo_nb02_nvidia_power_ctrl module (bound on Uniwill laptops with
+		NVIDIA RTX 3000+ dGPUs):
+		- ctgp_offset (EC 0x0744): cTGP offset in Watts, bounded to 0..25
+		  (returns -ERANGE outside bounds; hidden on unsupported IBP boards)
+		- db_offset (EC 0x0746): Dynamic Boost maximum offset in Watts,
+		  bounded to 0..25 (returns -ERANGE outside bounds)
+		- ctgp_enable (EC 0x0743 bit 2): 0/1 toggle (hidden on unsupported
+		  IBP boards); maintains general enable bit 0 automatically
+		- db_enable (EC 0x0743 bit 1): 0/1 toggle; maintains general enable
+		  bit 0 automatically
+		- tpp_offset (EC 0x0745): Dynamic Boost Total Processing Power target
+		  byte (0..255)
+		All writes are serialized with a mutex and verified via post-write
+		EC readback with rollback on mismatch. Linux Dynamic Boost also
+		requires userspace nvidia-powerd to handle ACPI NPCF notifications.
