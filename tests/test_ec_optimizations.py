@@ -82,7 +82,7 @@ static struct uniwill_ec_regmap regmap = {
     .reg_fan1_rpm_hi = 0x0464,
     .reg_fan1_rpm_lo = 0x0465,
     .reg_fan2_rpm_hi = 0x046C,
-    .reg_fan2_rpm_lo = 0x046B,
+    .reg_fan2_rpm_lo = 0x046D,
     .reg_fan3_rpm_hi = 0x0000,
     .reg_fan3_rpm_lo = 0x0000,
     .reg_fan1_pwm = 0x1804,
@@ -197,7 +197,8 @@ int main(void) {
     assert(uniwill_ec_pwm_to_hwmon(200, true) == 255);
     assert(uniwill_ec_pwm_to_hwmon(250, true) == 255);
     ec[0x0464] = 0x0B; ec[0x0465] = 0xB8; /* 3000 RPM */
-    ec[0x046C] = 0x11; ec[0x046B] = 0x94; /* 4500 RPM (0x046C hi, 0x046B lo) */
+    ec[0x046B] = 90; /* unrelated EC byte must not affect fan2 RPM */
+    ec[0x046C] = 0x11; ec[0x046D] = 0x94; /* 4500 RPM (0x046C hi, 0x046D lo) */
     assert(uniwill_ec_read_fan_rpm(&regmap, 0, &val) == 0 && val == 3000);
     assert(uniwill_ec_read_fan_rpm(&regmap, 1, &val) == 0 && val == 4500);
     assert(uniwill_ec_read_fan_rpm(&regmap, 2, &val) == -EOPNOTSUPP);
@@ -305,6 +306,8 @@ int main(void) {
             self.assertIn(".has_ec_defaults = 1", body)
             self.assertIn(".reg_default_gaming_base = 0x0730", body)
             self.assertIn(".reg_temp_cpu = 0x043E", body)
+            self.assertIn(".reg_fan2_rpm_hi = 0x046C", body)
+            self.assertIn(".reg_fan2_rpm_lo = 0x046D", body)
 
 
 if __name__ == "__main__":

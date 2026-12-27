@@ -116,8 +116,11 @@ Description:
 		  (Intel) indicating how *_tcc and tcc_offset values are interpreted
 		- pl4_double_flag: EC 0x0727 bit 7 (0 or 1); when 1, *_tdp_fppt
 		  values are multiplied by 2 to report Watts
-		- adapter_type:    EC 0x049F bits[6:3] (ACPI DSDT ADPT code;
-		  e.g. Type-C PD vs full-wattage DC barrel adapter)
+		- adapter_type:    EC 0x049F bits[6:3] (ACPI DSDT ADPT latched
+		  adapter wattage code: 0=330W, 1=230W, 2=180W, 3=150W, 4=120W,
+		  5=90W, 6=65W, 7=40W, 8=280W, 9=210W, 10=250W, 11=420W,
+		  12=240W; note this is the detected adapter rating rather than
+		  live AC/DC online status)
 
 What:		/sys/devices/platform/tuxedo_keyboard/fan_curve1
 What:		/sys/devices/platform/tuxedo_keyboard/fan_curve2
@@ -208,7 +211,7 @@ Description:
 		- fan1_input / fan1_label ("CPU Fan"): reg_fan1_rpm_{hi,lo}
 		  ((0x0464 << 8) | 0x0465 RPM)
 		- fan2_input / fan2_label ("GPU Fan"): reg_fan2_rpm_{hi,lo}
-		  ((0x046C << 8) | 0x046B RPM; visible when fan_channels >= 2)
+		  ((0x046C << 8) | 0x046D RPM; visible when fan_channels >= 2)
 		- fan3_input / fan3_label ("Mid Fan"): reg_fan3_rpm_{hi,lo}
 		  (visible on 3-fan models once reg_fan3_rpm_{hi,lo} are populated)
 		- pwm1 / pwm2 / pwm3: reg_fan{1,2,3}_pwm (0x1804 / 0x1809 / ...)

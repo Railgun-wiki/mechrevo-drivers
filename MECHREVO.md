@@ -49,7 +49,7 @@ Full kernel ABI specification: [Documentation/ABI/testing/sysfs-platform-mechrev
 | `/sys/devices/platform/tuxedo_keyboard/fan_curve{1,2,3}` | `rw` (bin) | `0x0F00`..`0x0FEF` | Validated 48-byte / 16-point hardware fan tables |
 | `/sys/devices/platform/tuxedo_keyboard/dgpu_power` | `rw` (restricted) | ACPI `AMW0.OEMG(0x0300)` | Status (`0`/`1`) & restore only; live power-off returns `-EOPNOTSUPP` |
 | `/sys/devices/platform/tuxedo_keyboard/mux_scheme` | `ro` | Quirk table | Reboot-time display MUX scheme (`amd`/`intel`/`none`) |
-| `/sys/class/hwmon/hwmon*/` (`name = uniwill_ec`) | `ro` | Regmap (`0x043E`, `0x044F`, `0x0464:0x0465`, `0x046C:0x046B`, `0x1804`, `0x1809`) | `temp1/2_input`, `fan1/2/3_input`, `pwm1/2/3` (channel-gated) |
+| `/sys/class/hwmon/hwmon*/` (`name = uniwill_ec`) | `ro` | Regmap (`0x043E`, `0x044F`, `0x0464:0x0465`, `0x046C:0x046D`, `0x1804`, `0x1809`) | `temp1/2_input`, `fan1/2/3_input`, `pwm1/2/3` (channel-gated) |
 | `/sys/devices/platform/tuxedo_nvidia_power_ctrl/{ctgp_offset,ctgp_offset_max,db_offset,db_offset_max,ctgp_enable,db_enable,tpp_offset}` | `rw` / `ro` | `0x0743`–`0x0746` | NVIDIA cTGP & Dynamic Boost controls (`0..25 W` default, up to `50 W` via module params) |
 
 ---
