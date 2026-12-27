@@ -58,7 +58,7 @@ static int uw_get_tdp_min(u8 tdp_index);
 static int uw_get_tdp_max(u8 tdp_index);
 static int uw_get_tdp(u8 tdp_index);
 static int uw_set_tdp(u8 tdp_index, int tdp_value);
-static u32 uw_set_performance_profile_v1(enum uw_perf_profiles_v1 profile);
+static int uw_set_performance_profile_v1(enum uw_perf_profiles_v1 profile);
 
 /**
  * strstr version of dmi_match
@@ -223,21 +223,29 @@ static void uw_id_tdp(void)
 	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS1XA05")) {
 		tdp_min_defs = tdp_min_gmxxgxx;
 		tdp_max_defs = tdp_max_gmxxgxx;
-	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS16I06") &&
+	} else if ((dmi_match(DMI_PRODUCT_SKU, "STELLARIS16I06") ||
+		    dmi_match(DMI_SYS_VENDOR, "MECHREVO")) &&
 		   dmi_match(DMI_BOARD_NAME, "GM6IXxB_MB1")) {
 		tdp_min_defs = tdp_min_gmxixxb_mb1;
 		tdp_max_defs = tdp_max_gmxixxb_mb1;
-	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS16I06") &&
+	} else if ((dmi_match(DMI_PRODUCT_SKU, "STELLARIS16I06") ||
+		    dmi_match(DMI_SYS_VENDOR, "MECHREVO")) &&
 		   dmi_match(DMI_BOARD_NAME, "GM6IXxB_MB2")) {
 		tdp_min_defs = tdp_min_gmxixxb_mb2;
 		tdp_max_defs = tdp_max_gmxixxb_mb2;
-	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS17I06")) {
+	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS17I06") ||
+		   (dmi_match(DMI_SYS_VENDOR, "MECHREVO") &&
+		    dmi_match(DMI_BOARD_NAME, "GM6IXxB"))) {
 		tdp_min_defs = tdp_min_gmxixxn;
 		tdp_max_defs = tdp_max_gmxixxn;
-	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLSL15I06")) {
+	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLSL15I06") ||
+		   dmi_match(DMI_BOARD_NAME, "GM5IXxA") ||
+		   dmi_match(DMI_BOARD_NAME, "GM5IX0A")) {
 		tdp_min_defs = tdp_min_gmxixxa;
 		tdp_max_defs = tdp_max_gmxixxa;
-	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLSL15A06")) {
+	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLSL15A06")
+		   || dmi_match(DMI_BOARD_NAME, "GM5HG0A")
+		   || dmi_match(DMI_PRODUCT_NAME, "yilong15 Pro Series GM5HG0A")) {
 		tdp_min_defs = tdp_min_gmxhgxa;
 		tdp_max_defs = tdp_max_gmxhgxa;
 	} else if (dmi_match(DMI_PRODUCT_SKU, "STELLARIS16I07")) {
@@ -489,7 +497,8 @@ static int uw_set_tdp(u8 tdp_index, int tdp_value)
 	u16 tdp_base_addr = 0x0783;
 	u16 tdp_current_addr = tdp_base_addr + tdp_index;
 
-	if (uw_feats->uniwill_custom_profile_mode_needed) {
+	if (uw_feats->uniwill_custom_profile_mode_needed &&
+	    !uniwill_mechrevo_native_mode_control()) {
 		// Ensure that "overboost" profile is chosen when using TDP set
 		// for devices that require this
 		uw_set_performance_profile_v1(PROFILE_OVERBOOST);
@@ -510,20 +519,21 @@ static int uw_set_tdp(u8 tdp_index, int tdp_value)
 	else
 		tdp_data = tdp_value;
 
-	uniwill_write_ec_ram(tdp_current_addr, tdp_data);
-
-	return 0;
+	return uniwill_write_ec_ram(tdp_current_addr, tdp_data);
 }
 
 /**
  * Set profile 1-3 to 0xa0, 0x00 or 0x10 depending on
  * device support.
  */
-static u32 uw_set_performance_profile_v1(enum uw_perf_profiles_v1 profile)
+static int uw_set_performance_profile_v1(enum uw_perf_profiles_v1 profile)
 {
 	u8 current_value = 0x00, next_value;
 	u8 clear_bits = 0xa0 | 0x10;
-	u32 result;
+	int result;
+
+	if (uniwill_mechrevo_native_mode_control())
+		return uniwill_mechrevo_set_perf_profile(profile);
 	result = uniwill_read_ec_ram(0x0751, &current_value);
 	if (result >= 0) {
 		next_value = current_value & ~clear_bits;
@@ -607,7 +617,8 @@ static long uniwill_ioctl_interface(struct file *file, unsigned int cmd, unsigne
 			copy_result = copy_to_user((void *) arg, &result, sizeof(result));
 			break;
 		case R_UW_MODE:
-			uniwill_read_ec_ram(0x0751, &byte_data);
+			if (uniwill_read_ec_ram(0x0751, &byte_data))
+				return -EIO;
 			result = byte_data;
 			copy_result = copy_to_user((void *) arg, &result, sizeof(result));
 			break;
@@ -676,7 +687,9 @@ static long uniwill_ioctl_interface(struct file *file, unsigned int cmd, unsigne
 			break;
 		case R_UW_PROFS_AVAILABLE:
 			result = 0;
-			if (uw_feats->uniwill_profile_v1_two_profs)
+			if (uniwill_mechrevo_native_mode_control())
+				result = 3;
+			else if (uw_feats->uniwill_profile_v1_two_profs)
 				result = 2;
 			else if (uw_feats->uniwill_profile_v1_three_profs || uw_feats->uniwill_profile_v1_three_profs_leds_only)
 				result = 3;
@@ -709,9 +722,11 @@ static long uniwill_ioctl_interface(struct file *file, unsigned int cmd, unsigne
 			uw_set_fan(fan_select, argument);
 			break;
 		case W_UW_MODE:
-			copy_result = copy_from_user(&argument, (int32_t *) arg, sizeof(argument));
-			uniwill_write_ec_ram(0x0751, argument & 0xff);
-			break;
+			if (copy_from_user(&argument, (int32_t *) arg, sizeof(argument)))
+				return -EFAULT;
+			if (uniwill_mechrevo_native_mode_control())
+				return uniwill_mechrevo_set_raw_mode(argument);
+			return uniwill_write_ec_ram(0x0751, argument & 0xff);
 		case W_UW_MODE_ENABLE:
 			// Note: Is for the moment set and cleared on init/exit of module (uniwill mode)
 			/*
@@ -723,21 +738,21 @@ static long uniwill_ioctl_interface(struct file *file, unsigned int cmd, unsigne
 			uw_set_fan_auto();
 			break;
 		case W_UW_TDP0:
-			copy_result = copy_from_user(&argument, (int32_t *) arg, sizeof(argument));
-			uw_set_tdp(0, argument);
-			break;
+			if (copy_from_user(&argument, (int32_t *) arg, sizeof(argument)))
+				return -EFAULT;
+			return uw_set_tdp(0, argument);
 		case W_UW_TDP1:
-			copy_result = copy_from_user(&argument, (int32_t *) arg, sizeof(argument));
-			uw_set_tdp(1, argument);
-			break;
+			if (copy_from_user(&argument, (int32_t *) arg, sizeof(argument)))
+				return -EFAULT;
+			return uw_set_tdp(1, argument);
 		case W_UW_TDP2:
-			copy_result = copy_from_user(&argument, (int32_t *) arg, sizeof(argument));
-			uw_set_tdp(2, argument);
-			break;
+			if (copy_from_user(&argument, (int32_t *) arg, sizeof(argument)))
+				return -EFAULT;
+			return uw_set_tdp(2, argument);
 		case W_UW_PERF_PROF:
-			copy_result = copy_from_user(&argument, (int32_t *) arg, sizeof(argument));
-			uw_set_performance_profile_v1(argument);
-			break;
+			if (copy_from_user(&argument, (int32_t *) arg, sizeof(argument)))
+				return -EFAULT;
+			return uw_set_performance_profile_v1(argument);
 #ifdef DEBUG
 		case W_TF_BC:
 			reg_write_return.dword = 0;
@@ -765,7 +780,7 @@ static long uniwill_ioctl_interface(struct file *file, unsigned int cmd, unsigne
 
 static long fop_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	u32 status;
+	int status;
 	// u32 result = 0;
 	u32 copy_result;
 

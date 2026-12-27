@@ -128,6 +128,7 @@ struct uniwill_interface_t {
 	uniwill_wmi_evaluate_t *wmi_evaluate;
 	uniwill_read_ec_ram_sel_t *read_ec_ram_sel;
 	uniwill_write_ec_ram_sel_t *write_ec_ram_sel;
+	int (*wmi_oemg)(u8 cmd, u32 subsystem, u8 *status_out);
 };
 
 int uniwill_add_interface(struct uniwill_interface_t *new_interface);
@@ -146,6 +147,8 @@ int uniwill_get_active_interface_id(char **id_str);
 #define UW_MODEL_PH4TRX		0x12
 #define UW_MODEL_PH4TQF		0x14
 #define UW_MODEL_PH4AQF_ARX	0x17
+
+struct uniwill_ec_regmap;
 
 struct uniwill_device_features_t {
 	u8 model;
@@ -175,6 +178,8 @@ struct uniwill_device_features_t {
 	bool uniwill_has_usb_powershare;
 	bool uniwill_has_mini_led_local_dimming;
 	bool uniwill_has_hidden_bios_options;
+	/* Model-scoped register map indirection for address decoding */
+	const struct uniwill_ec_regmap *regmap;
 };
 
 struct uniwill_device_features_t *uniwill_get_device_features(void);
@@ -203,11 +208,16 @@ enum uw_perf_profiles_v1 {
 	PROFILE_OVERBOOST = 3,
 };
 
+bool uniwill_mechrevo_native_mode_control(void);
+int uniwill_mechrevo_set_perf_profile(u32 profile);
+int uniwill_mechrevo_set_raw_mode(u32 mode);
+
 #define NB02_FAN_SPEED_MAX 0xc8
 
 int set_full_fan_mode(bool enable);
 int uw_init_fan(void);
 u32 uw_set_fan(u32 fan_index, u8 fan_speed);
 u32 uw_set_fan_auto(void);
+int uniwill_wmi_oemg(u8 cmd, u32 subsystem, u8 *status_out);
 
 #endif

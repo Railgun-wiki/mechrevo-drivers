@@ -19,3 +19,12 @@ Module.symvers
 /*.kdev4
 /.vscode
 /.cache
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+
+# Local workspace archives, upgrade outputs and exported patches
+/archives/
+/driver-upgrade-*/
+/exported-patches/
