@@ -3240,6 +3240,155 @@ static const struct attribute_group uniwill_tdp_attr_group = {
 	.is_visible = uniwill_tdp_attr_is_visible,
 };
 
+/*
+ * Read-only EC factory default power/thermal limits and adapter status.
+ * Exposes per-mode EC defaults (0x0730-0x0737, 0x07A7-0x07AA, 0x07D8-0x07DA),
+ * PL4 double flag (0x0727 bit 7), and adapter type (0x049F bits[6:3]).
+ * Pure read-only diagnostics; hidden on models without TDP control.
+ */
+static bool uw_ec_defaults_loaded;
+
+static int uniwill_ec_default_read_value(u16 addr, bool scale_pl4,
+					 bool mask_tcc, unsigned int *out_val)
+{
+	u8 val = 0;
+	bool double_pl4 = false;
+	int ret;
+
+	ret = uniwill_read_ec_ram(addr, &val);
+	if (ret)
+		return ret;
+
+	if (scale_pl4) {
+		ret = has_double_pl4(&double_pl4);
+		if (ret)
+			return ret;
+		*out_val = double_pl4 ? (unsigned int)val * 2 : val;
+		return 0;
+	}
+
+	if (mask_tcc)
+		val &= 0x7f;
+
+	*out_val = val;
+	return 0;
+}
+
+static ssize_t uniwill_ec_default_u8_show(u16 addr, bool scale_pl4,
+					  bool mask_tcc, char *buf)
+{
+	unsigned int val = 0;
+	int ret = uniwill_ec_default_read_value(addr, scale_pl4, mask_tcc, &val);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", val);
+}
+
+#define UNIWILL_EC_DEFAULT_RO_ATTR(_name, _addr, _scale_pl4, _mask_tcc) \
+static ssize_t _name##_show(struct device *dev, \
+			    struct device_attribute *attr, char *buf) \
+{ \
+	return uniwill_ec_default_u8_show((_addr), (_scale_pl4), (_mask_tcc), buf); \
+} \
+static DEVICE_ATTR_RO(_name)
+
+UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_spl,  0x0730, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_sppt, 0x0731, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tdp_fppt, 0x0732, true,  false);
+UNIWILL_EC_DEFAULT_RO_ATTR(gaming_dstate,   0x0733, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_spl,  0x0734, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_sppt, 0x0735, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(office_tdp_fppt, 0x0736, true,  false);
+UNIWILL_EC_DEFAULT_RO_ATTR(office_dstate,   0x0737, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_spl,   0x07A7, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_sppt,  0x07A8, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tdp_fppt,  0x07A9, true,  false);
+UNIWILL_EC_DEFAULT_RO_ATTR(turbo_dstate,    0x07AA, false, false);
+UNIWILL_EC_DEFAULT_RO_ATTR(gaming_tcc,      0x07D8, false, true);
+UNIWILL_EC_DEFAULT_RO_ATTR(office_tcc,      0x07D9, false, true);
+UNIWILL_EC_DEFAULT_RO_ATTR(turbo_tcc,       0x07DA, false, true);
+
+static ssize_t pl4_double_flag_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	bool double_pl4 = false;
+	int ret = has_double_pl4(&double_pl4);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", double_pl4 ? 1 : 0);
+}
+static DEVICE_ATTR_RO(pl4_double_flag);
+
+static int uniwill_ec_read_adapter_type(unsigned int *out_type)
+{
+	u8 val = 0;
+	int ret = uniwill_read_ec_ram(0x049F, &val);
+
+	if (ret)
+		return ret;
+	*out_type = (val >> 3) & 0x0f;
+	return 0;
+}
+
+static ssize_t adapter_type_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	unsigned int adpt = 0;
+	int ret = uniwill_ec_read_adapter_type(&adpt);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", adpt);
+}
+static DEVICE_ATTR_RO(adapter_type);
+
+static struct attribute *uniwill_ec_defaults_attrs[] = {
+	&dev_attr_gaming_tdp_spl.attr,
+	&dev_attr_gaming_tdp_sppt.attr,
+	&dev_attr_gaming_tdp_fppt.attr,
+	&dev_attr_gaming_dstate.attr,
+	&dev_attr_office_tdp_spl.attr,
+	&dev_attr_office_tdp_sppt.attr,
+	&dev_attr_office_tdp_fppt.attr,
+	&dev_attr_office_dstate.attr,
+	&dev_attr_turbo_tdp_spl.attr,
+	&dev_attr_turbo_tdp_sppt.attr,
+	&dev_attr_turbo_tdp_fppt.attr,
+	&dev_attr_turbo_dstate.attr,
+	&dev_attr_gaming_tcc.attr,
+	&dev_attr_office_tcc.attr,
+	&dev_attr_turbo_tcc.attr,
+	&dev_attr_pl4_double_flag.attr,
+	&dev_attr_adapter_type.attr,
+	NULL,
+};
+
+static umode_t uniwill_ec_defaults_attr_is_visible(struct kobject *kobj,
+						   struct attribute *attr,
+						   int n)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+
+	if (!regmap || !regmap->has_tdp_control)
+		return 0;
+	if (!(regmap->supported_modes_mask & UNIWILL_MODE_TURBO_BIT) &&
+	    (attr == &dev_attr_turbo_tdp_spl.attr ||
+	     attr == &dev_attr_turbo_tdp_sppt.attr ||
+	     attr == &dev_attr_turbo_tdp_fppt.attr ||
+	     attr == &dev_attr_turbo_dstate.attr ||
+	     attr == &dev_attr_turbo_tcc.attr))
+		return 0;
+	return attr->mode;
+}
+
+static const struct attribute_group uniwill_ec_defaults_attr_group = {
+	.name = "ec_defaults",
+	.attrs = uniwill_ec_defaults_attrs,
+	.is_visible = uniwill_ec_defaults_attr_is_visible,
+};
+
 /* 16-point EC fan curves. The kernel validates complete tables and verifies
  * EC writes; userspace remains responsible for choosing the temperature curve.
  */
@@ -3832,6 +3981,13 @@ static int uniwill_keyboard_probe(struct platform_device *dev)
 	status = sysfs_create_group(&dev->dev.kobj, &uniwill_tdp_attr_group);
 	if (status)
 		pr_warn("Failed to create uniwill tdp sysfs group: %d\n", status);
+	if (regmap && regmap->has_tdp_control) {
+		status = sysfs_create_group(&dev->dev.kobj, &uniwill_ec_defaults_attr_group);
+		if (status)
+			pr_warn("Failed to create uniwill ec_defaults sysfs group: %d\n", status);
+		else
+			uw_ec_defaults_loaded = true;
+	}
 	status = sysfs_create_group(&dev->dev.kobj, &uniwill_fan_attr_group);
 	if (status)
 		pr_warn("Failed to create uniwill fan sysfs group: %d\n", status);
@@ -3869,6 +4025,10 @@ static void uniwill_keyboard_remove(struct platform_device *dev)
 	uniwill_exit_platform_profile(&dev->dev);
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_dgpu_attr_group);
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_fan_attr_group);
+	if (uw_ec_defaults_loaded) {
+		sysfs_remove_group(&dev->dev.kobj, &uniwill_ec_defaults_attr_group);
+		uw_ec_defaults_loaded = false;
+	}
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_tdp_attr_group);
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_perf_attr_group);
 
