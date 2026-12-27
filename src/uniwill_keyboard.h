@@ -3756,6 +3756,65 @@ static ssize_t over_boost_store(struct device *dev, struct device_attribute *att
 }
 static DEVICE_ATTR_RW(over_boost);
 
+static int uniwill_get_fan_quiet(bool *enabled)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+	u8 val = 0;
+	int ret = uniwill_read_ec_ram(regmap->reg_power_led, &val);
+
+	if (ret)
+		return ret;
+	*enabled = !!(val & BIT(2));
+	return 0;
+}
+
+static int uniwill_set_fan_quiet(bool enable)
+{
+	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
+	u8 previous = 0, next = 0;
+	int ret;
+
+	mutex_lock(&uniwill_mechrevo_ec_lock);
+	ret = uniwill_read_ec_ram(regmap->reg_power_led, &previous);
+	if (ret)
+		goto out;
+
+	next = enable ? (previous | BIT(2)) : (previous & ~BIT(2));
+	if (next != previous) {
+		ret = uniwill_checked_ec_write(regmap->reg_power_led, next);
+		if (ret && uniwill_checked_ec_write(regmap->reg_power_led, previous))
+			pr_err("Could not restore EC 0x%04x after fan_quiet write failure\n",
+			       regmap->reg_power_led);
+	}
+out:
+	mutex_unlock(&uniwill_mechrevo_ec_lock);
+	return ret;
+}
+
+static ssize_t fan_quiet_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	bool enabled = false;
+	int ret = uniwill_get_fan_quiet(&enabled);
+
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "%u\n", enabled ? 1 : 0);
+}
+
+static ssize_t fan_quiet_store(struct device *dev, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	bool enable;
+	int ret;
+
+	if (kstrtobool(buf, &enable))
+		return -EINVAL;
+
+	ret = uniwill_set_fan_quiet(enable);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(fan_quiet);
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
 static const struct bin_attribute *const uniwill_fan_bin_attrs[] = {
 	&bin_attr_fan_curve1,
@@ -3775,6 +3834,7 @@ static struct bin_attribute *uniwill_fan_bin_attrs[] = {
 static struct attribute *uniwill_fan_attrs[] = {
 	&dev_attr_fan_boost.attr,
 	&dev_attr_over_boost.attr,
+	&dev_attr_fan_quiet.attr,
 	NULL,
 };
 
