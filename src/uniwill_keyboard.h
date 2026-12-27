@@ -43,6 +43,9 @@
 #if defined(CONFIG_ACPI_PLATFORM_PROFILE) || defined(CONFIG_ACPI_PLATFORM_PROFILE_MODULE)
 #include <linux/platform_profile.h>
 #endif
+#if IS_REACHABLE(CONFIG_HWMON)
+#include <linux/hwmon.h>
+#endif
 
 #define FAN_ON_MIN_SPEED_PERCENT 25
 
@@ -3976,6 +3979,221 @@ static const struct attribute_group uniwill_dgpu_attr_group = {
 	.is_visible = uniwill_dgpu_attr_is_visible,
 };
 
+/*
+ * Read-only hwmon sensor interface for Mechrevo/Uniwill EC telemetry:
+ * - temp1/temp2: EC CPU/GPU temperatures (0x043E / 0x044F, deg C -> mC)
+ * - fan1/fan2:   CPU/GPU fan RPM (0x0464:0x0465, 0x046C:0x046B)
+ * - pwm1/pwm2:   CPU/GPU fan duty (0x1804 / 0x1809, 0..200 -> 0..255)
+ */
+static unsigned int uniwill_ec_pwm_to_hwmon(u8 raw, bool universal_ec_fan)
+{
+	if (universal_ec_fan && raw == 1)
+		return 0;
+	if (raw > NB02_FAN_SPEED_MAX)
+		raw = NB02_FAN_SPEED_MAX;
+	return ((unsigned int)raw * 255U + (NB02_FAN_SPEED_MAX / 2)) / NB02_FAN_SPEED_MAX;
+}
+
+static int uniwill_ec_read_fan_rpm(int channel, unsigned int *out_rpm)
+{
+	u16 rpm = 0;
+	int ret;
+
+	if (channel == 0)
+		ret = uniwill_read_ec_ram_u16(0x0464, 0x0465, &rpm);
+	else if (channel == 1)
+		ret = uniwill_read_ec_ram_u16(0x046C, 0x046B, &rpm);
+	else
+		return -EOPNOTSUPP;
+
+	if (ret)
+		return ret;
+	*out_rpm = rpm;
+	return 0;
+}
+
+#if IS_REACHABLE(CONFIG_HWMON)
+static struct device *uniwill_hwmon_dev;
+
+static const char *const uniwill_hwmon_temp_labels[] = {
+	"EC CPU",
+	"EC GPU",
+};
+
+static const char *const uniwill_hwmon_fan_labels[] = {
+	"CPU Fan",
+	"GPU Fan",
+};
+
+static umode_t uniwill_hwmon_is_visible(const void *drvdata,
+					enum hwmon_sensor_types type,
+					u32 attr, int channel)
+{
+	const struct uniwill_ec_regmap *regmap = drvdata;
+
+	if (!regmap || !regmap->has_fan_table)
+		return 0;
+
+	switch (type) {
+	case hwmon_temp:
+		if (attr != hwmon_temp_input && attr != hwmon_temp_label)
+			return 0;
+		if (channel == 0)
+			return 0444;
+		if (channel == 1 && regmap->has_dgpu)
+			return 0444;
+		return 0;
+	case hwmon_fan:
+		if (attr != hwmon_fan_input && attr != hwmon_fan_label)
+			return 0;
+		if (channel == 0 && regmap->fan_channels >= 1)
+			return 0444;
+		if (channel == 1 && regmap->fan_channels >= 2)
+			return 0444;
+		return 0;
+	case hwmon_pwm:
+		if (attr != hwmon_pwm_input)
+			return 0;
+		if (channel == 0 && regmap->fan_channels >= 1)
+			return 0444;
+		if (channel == 1 && regmap->fan_channels >= 2)
+			return 0444;
+		return 0;
+	default:
+		return 0;
+	}
+}
+
+static int uniwill_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
+			      u32 attr, int channel, long *val)
+{
+	struct uniwill_device_features_t *uw_feats = &uniwill_device_features;
+	unsigned int rpm = 0;
+	u8 raw = 0;
+	int ret;
+
+	switch (type) {
+	case hwmon_temp:
+		if (attr != hwmon_temp_input)
+			return -EOPNOTSUPP;
+		if (channel == 0)
+			ret = uniwill_read_ec_ram(0x043E, &raw);
+		else if (channel == 1)
+			ret = uniwill_read_ec_ram(0x044F, &raw);
+		else
+			return -EOPNOTSUPP;
+		if (ret)
+			return ret;
+		*val = (long)raw * 1000L;
+		return 0;
+	case hwmon_fan:
+		if (attr != hwmon_fan_input)
+			return -EOPNOTSUPP;
+		ret = uniwill_ec_read_fan_rpm(channel, &rpm);
+		if (ret)
+			return ret;
+		*val = rpm;
+		return 0;
+	case hwmon_pwm:
+		if (attr != hwmon_pwm_input)
+			return -EOPNOTSUPP;
+		if (channel == 0)
+			ret = uniwill_read_ec_ram(0x1804, &raw);
+		else if (channel == 1)
+			ret = uniwill_read_ec_ram(0x1809, &raw);
+		else
+			return -EOPNOTSUPP;
+		if (ret)
+			return ret;
+		*val = uniwill_ec_pwm_to_hwmon(raw, uw_feats->uniwill_has_universal_ec_fan_control);
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int uniwill_hwmon_read_string(struct device *dev,
+				     enum hwmon_sensor_types type, u32 attr,
+				     int channel, const char **str)
+{
+	switch (type) {
+	case hwmon_temp:
+		if (attr == hwmon_temp_label &&
+		    channel >= 0 && channel < ARRAY_SIZE(uniwill_hwmon_temp_labels)) {
+			*str = uniwill_hwmon_temp_labels[channel];
+			return 0;
+		}
+		return -EOPNOTSUPP;
+	case hwmon_fan:
+		if (attr == hwmon_fan_label &&
+		    channel >= 0 && channel < ARRAY_SIZE(uniwill_hwmon_fan_labels)) {
+			*str = uniwill_hwmon_fan_labels[channel];
+			return 0;
+		}
+		return -EOPNOTSUPP;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static const struct hwmon_ops uniwill_hwmon_ops = {
+	.is_visible = uniwill_hwmon_is_visible,
+	.read = uniwill_hwmon_read,
+	.read_string = uniwill_hwmon_read_string,
+};
+
+static const struct hwmon_channel_info *const uniwill_hwmon_info[] = {
+	HWMON_CHANNEL_INFO(temp,
+			   HWMON_T_INPUT | HWMON_T_LABEL,
+			   HWMON_T_INPUT | HWMON_T_LABEL),
+	HWMON_CHANNEL_INFO(fan,
+			   HWMON_F_INPUT | HWMON_F_LABEL,
+			   HWMON_F_INPUT | HWMON_F_LABEL),
+	HWMON_CHANNEL_INFO(pwm,
+			   HWMON_PWM_INPUT,
+			   HWMON_PWM_INPUT),
+	NULL
+};
+
+static const struct hwmon_chip_info uniwill_hwmon_chip_info = {
+	.ops = &uniwill_hwmon_ops,
+	.info = uniwill_hwmon_info,
+};
+
+static void uniwill_init_hwmon(struct device *dev,
+			       const struct uniwill_ec_regmap *regmap)
+{
+	if (!regmap || !regmap->has_fan_table)
+		return;
+	uniwill_hwmon_dev = hwmon_device_register_with_info(dev, "mechrevo_ec",
+							    (void *)regmap,
+							    &uniwill_hwmon_chip_info,
+							    NULL);
+	if (IS_ERR(uniwill_hwmon_dev)) {
+		pr_warn("Failed to register mechrevo_ec hwmon device: %ld\n",
+			PTR_ERR(uniwill_hwmon_dev));
+		uniwill_hwmon_dev = NULL;
+	}
+}
+
+static void uniwill_exit_hwmon(void)
+{
+	if (uniwill_hwmon_dev) {
+		hwmon_device_unregister(uniwill_hwmon_dev);
+		uniwill_hwmon_dev = NULL;
+	}
+}
+#else
+static void uniwill_init_hwmon(struct device *dev,
+			       const struct uniwill_ec_regmap *regmap)
+{
+}
+
+static void uniwill_exit_hwmon(void)
+{
+}
+#endif
+
 static int uniwill_keyboard_probe(struct platform_device *dev)
 {
 	const struct uniwill_ec_regmap *regmap = uniwill_get_active_regmap();
@@ -4054,6 +4272,7 @@ static int uniwill_keyboard_probe(struct platform_device *dev)
 	status = sysfs_create_group(&dev->dev.kobj, &uniwill_dgpu_attr_group);
 	if (status)
 		pr_warn("Failed to create uniwill dgpu sysfs group: %d\n", status);
+	uniwill_init_hwmon(&dev->dev, regmap);
 	uniwill_init_platform_profile(&dev->dev);
 	if (uniwill_mechrevo_native_mode_control())
 		WRITE_ONCE(uniwill_mode_key_enabled, true);
@@ -4083,6 +4302,7 @@ static void uniwill_keyboard_remove(struct platform_device *dev)
 	cancel_work_sync(&uniwill_mode_key_work);
 	atomic_set(&uniwill_mode_key_pending, 0);
 	uniwill_exit_platform_profile(&dev->dev);
+	uniwill_exit_hwmon();
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_dgpu_attr_group);
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_fan_attr_group);
 	if (uw_ec_defaults_loaded) {
