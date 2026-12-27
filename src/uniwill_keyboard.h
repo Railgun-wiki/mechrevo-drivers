@@ -1491,8 +1491,11 @@ static void uw_mini_led_local_dimming_init(struct platform_device *dev)
 {
 	struct uniwill_device_features_t *uw_feats = &uniwill_device_features;
 
-	if (uw_feats->uniwill_has_mini_led_local_dimming)
-		uw_mini_led_local_dimming_loaded = sysfs_create_group(&dev->dev.kobj, &uw_mini_led_local_dimming_attr_group) == 0;
+	if (!uw_feats->uniwill_has_mini_led_local_dimming)
+		return;
+
+	uw_mini_led_local_dimming_loaded =
+		sysfs_create_group(&dev->dev.kobj, &uw_mini_led_local_dimming_attr_group) == 0;
 
 	// Set default to off
 	uw_set_mini_led_local_dimming(false);
@@ -4312,11 +4315,30 @@ static void uniwill_keyboard_remove(struct platform_device *dev)
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_tdp_attr_group);
 	sysfs_remove_group(&dev->dev.kobj, &uniwill_perf_attr_group);
 
-	if (uw_charging_prio_loaded)
+	if (uw_charging_prio_loaded) {
 		sysfs_remove_group(&dev->dev.kobj, &uw_charging_prio_attr_group);
+		uw_charging_prio_loaded = false;
+	}
 
-	if (uw_charging_profile_loaded)
+	if (uw_charging_profile_loaded) {
 		sysfs_remove_group(&dev->dev.kobj, &uw_charging_profile_attr_group);
+		uw_charging_profile_loaded = false;
+	}
+
+	if (uw_ac_auto_boot_loaded) {
+		sysfs_remove_group(&dev->dev.kobj, &uw_ac_auto_boot_attr_group);
+		uw_ac_auto_boot_loaded = false;
+	}
+
+	if (uw_usb_powershare_loaded) {
+		sysfs_remove_group(&dev->dev.kobj, &uw_usb_powershare_attr_group);
+		uw_usb_powershare_loaded = false;
+	}
+
+	if (uw_mini_led_local_dimming_loaded) {
+		sysfs_remove_group(&dev->dev.kobj, &uw_mini_led_local_dimming_attr_group);
+		uw_mini_led_local_dimming_loaded = false;
+	}
 
 	uw_battery_uninit();
 
